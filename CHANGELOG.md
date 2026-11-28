@@ -13,6 +13,10 @@ document they belong to, and significant decisions in `notes/`.
 
 ## Unreleased
 
+Nothing yet.
+
+## 2026-11-28
+
 ### Documentation
 
 - Documentation framework for any developer or AI tool: `AGENTS.md` is the one shared instruction
@@ -21,7 +25,7 @@ document they belong to, and significant decisions in `notes/`.
   `SECURITY-PRIVACY.md`, `DATA-GOVERNANCE.md`, `DATA-MODEL.md`, `JOTFORM-INTEGRATION.md`,
   `TESTING.md`, `DEPLOYMENT.md`, `OPERATIONS.md`. The former contents of `CLAUDE.md` were moved
   into these, not rewritten; `CLAUDE.md` maps old section numbers to their new homes. No change
-  to the app.
+  to the app. (Pull request 66.)
 
 ## Baseline: 2026-11-27
 
