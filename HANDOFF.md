@@ -4,26 +4,20 @@ A snapshot for whoever picks the work up next. Rewrite it when it stops being tr
 a history (that is `CHANGELOG.md`). It describes `main`. Work on a branch is described in that
 branch's pull request and folded in here when it merges.
 
-**Last updated:** 2026-11-28, by the documentation-framework assignment (branch
-`claude/ai-agnostic-framework-437c14`).
+**Last updated:** 2026-11-28, after the documentation framework merged.
 
 ## State of `main`
 
-- `origin/main` is at `898d43c` (pull request 65, Pages deploy retry, 2026-11-27). No pull
-  request is open. Every `claude/*` branch on the remote is merged.
+- The last change merged is pull request 66 (2026-11-28): the documentation framework, with
+  `AGENTS.md` as the shared instruction file. It changed no code. The last change to the app was
+  pull request 65 (Pages deploy retry, 2026-11-27); the last feature was position suggestions
+  (pull request 64).
 - The app is live and feature-complete through Phase 9b plus the later changes listed in
-  `docs/change-history.md`; the last feature was position suggestions (pull request 64).
-- No feature work is in progress.
-
-## In progress on a branch
-
-**Documentation framework** (`claude/ai-agnostic-framework-437c14`), in a pull request awaiting
-review. Adds `AGENTS.md`, `SPEC.md`, `ARCHITECTURE.md`, `ROADMAP.md`, `HANDOFF.md`,
-`CHANGELOG.md`, `notes/`, and eight documents under `docs/`; reduces `CLAUDE.md` to an import of
-`AGENTS.md`; edits the top of `README.md`. No code, migration, workflow or setting changed. The
-repository is public and several of the new documents describe weaknesses; the product lead
-decided on 2026-11-28 that they stay in. Merging it does not publish the site, because nothing
-under `web/` changed. Remove this section when it merges.
+  `docs/change-history.md`.
+- No feature work is in progress and no pull request is open, apart from any that edits this
+  file.
+- The repository is public and its documents describe known weaknesses; the product lead decided
+  on 2026-11-28 that they stay in (`notes/2026-11-28-documentation-framework.md`).
 
 ## Not verified: check before relying on it
 
@@ -58,9 +52,9 @@ retention and on deletion requests, and protection of `main`.
 
 ## Recommended next steps
 
-1. Review and merge the documentation framework; decide whether the repository stays public.
+1. Decide whether the repository stays public.
 2. Ask a repository owner to protect `main`.
-3. Verify the hosted project matches `main` (first bullet above).
+3. Verify the hosted project matches `main` (first bullet under "Not verified").
 4. Add a second admin.
 5. Then the approved feature: the Market history report.
 
@@ -70,8 +64,7 @@ retention and on deletion requests, and protection of `main`.
   easily broken, and merging is deploying.
 - The Supabase project is shared with another app. Never `supabase db push` or `config push`.
 - Before changing a feature, read its entry in `docs/change-history.md`.
-- Local `main` in the primary checkout was 20 commits behind `origin/main` on 2026-11-28; fetch
-  before branching.
+- Fetch before branching; a local `main` can be well behind `origin/main`.
 - Tests: `npm run backfill:test`, `careers:test`, `market:test`, `csp:check`, and
   `scripts/test-policies.sql` on a freshly reset local stack. They were not run for the
   documentation assignment, which changed nothing they cover.
