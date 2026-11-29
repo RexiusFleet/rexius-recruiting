@@ -86,6 +86,8 @@ supabase/functions/      Edge Functions; _shared/ holds rules shared with script
 supabase/seed.sql        invented data for the local stack only
 scripts/                 migration runner, backfill, tests, stubs, one-off tools
 docs/  notes/  reference/
+.agents/skills/          shared procedures for every AI tool (section 10)
+.claude/skills/          Claude Code adapters that point to them
 .github/workflows/       tests.yml (every PR), pages.yml (publishes web/ on push to main)
 ```
 
@@ -240,3 +242,22 @@ where the change makes them untrue:
 A trivial change needs none of these. Work on a branch is described in its pull request;
 `HANDOFF.md` on `main` describes `main`, and is brought up to date when the branch merges. Do not
 take another agent's reported results as verified: check them.
+
+## 10. Shared skills
+
+Six procedures are kept once, in the open Agent Skills format, at
+`.agents/skills/<name>/SKILL.md`. Each runs only when a person asks for it by name.
+
+| Skill | Purpose | Writes |
+| --- | --- | --- |
+| `project-start` | Orient at the start or resumption of work, report, wait for an assignment | Nothing |
+| `project-handoff` | Bring `HANDOFF.md` and affected documents up to date for the next agent | Documents only |
+| `project-sync` | Catch a running session up with another agent's changes | Nothing |
+| `project-review` | Independent review of specified changes | Nothing |
+| `project-plan` | Implementation plan for a supplied assignment | Nothing |
+| `project-audit` | Independent audit of implementation against documentation | Nothing |
+
+None commits, pushes, merges or deploys, and none reaches production. They are general
+procedures: this file and the documents in section 3 remain the rules, and nothing
+project-specific is copied into a skill. How to invoke them in each tool, how to maintain them,
+and known limits: README "Shared skills".

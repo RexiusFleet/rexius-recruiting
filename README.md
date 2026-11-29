@@ -59,6 +59,66 @@ site. Configuration is by environment variable; `.env.example` and
 `supabase/functions/.env.example` name each one and say what it is for. No secret value belongs
 in this repository, which is public.
 
+## Shared skills
+
+Six routine procedures can be started with one short command from any AI development tool, so
+that moving between tools does not mean re-explaining how to begin, hand over or review.
+
+| Skill | What it does |
+| --- | --- |
+| `project-start` | Reads the instructions and handoff, inspects git, reports where things stand, waits. Read-only |
+| `project-handoff` | Rewrites `HANDOFF.md` (and documents the work made untrue) for the next developer or agent. Documents only |
+| `project-sync` | Tells a running session what another agent changed, and what that does to its assumptions and plans. Read-only |
+| `project-review` | Independent review of a branch, pull request, commit range or uncommitted diff. Read-only |
+| `project-plan` | Implementation plan for an assignment you supply. Implements nothing |
+| `project-audit` | Independent audit of the implementation against the documents. Read-only |
+
+**Invoking them.** Text after the name is passed to the skill (a focus, a branch, the assignment).
+
+| Tool | Type | Reads the skill from |
+| --- | --- | --- |
+| Codex (CLI, IDE extension) | `$project-start`, or pick it from `/skills` | `.agents/skills/` |
+| Antigravity | `/project-start`, or name the skill in the message | `.agents/skills/` |
+| Claude Code | `/project-start` | `.claude/skills/`, which points to `.agents/skills/` |
+| Any other tool | "Read `.agents/skills/project-start/SKILL.md` and follow it" | `.agents/skills/` |
+
+**Where the instructions live.** `.agents/skills/<name>/SKILL.md` is the only copy of each
+procedure. Two small files beside it are tool settings, not instructions:
+
+- `.agents/skills/<name>/agents/openai.yaml` tells Codex not to run the skill on its own judgement.
+- `.claude/skills/<name>/SKILL.md` is a few lines telling Claude Code to read the canonical file,
+  with `disable-model-invocation: true` so it runs only when typed. Claude Code does not read
+  `.agents/skills/` itself.
+
+**Maintaining them.**
+
+- Change a procedure in `.agents/skills/<name>/SKILL.md` only. Never paste it into an adapter,
+  `AGENTS.md` or this file.
+- Keep the skills general: the same six folders are meant to be copied unchanged into other
+  repositories. What is particular to this project belongs in `AGENTS.md` and the documents it
+  lists, which every skill reads first and treats as overriding.
+- The folder name and the `name:` line must match, lower case with hyphens. A new or renamed
+  skill needs all three files, and a row in the tables here and in `AGENTS.md` section 10.
+- The skills are instructions, not enforcement. Nothing technical stops a tool from editing a
+  file during a "read-only" skill; the tool's own permission settings do that.
+- This repository is public and so are these files. Nothing confidential goes in them. They are
+  outside `web/`, so they are not part of the published site.
+
+**Known limits, as of 2026-11-28.**
+
+- Checked against each vendor's current documentation: the folder locations, the file format,
+  and the settings above. None of the three tools has yet been run against these files in this
+  repository: the first invocation in each is the test.
+- Antigravity's documentation describes no setting that stops it choosing a skill by itself. Each
+  skill's description and opening lines say to run only when invoked by name, and
+  `project-handoff` tells the agent to stop and ask otherwise. That is guidance to the model, not
+  a lock.
+- Codex's documentation names `$` and `/skills` for the CLI and IDE extension, and does not say
+  how the desktop app invokes a skill.
+- Tools may need a new conversation or a restart before they see a new or renamed skill.
+- A person's own skills with the same names in a user-level folder (for example
+  `~/.agents/skills/`) would appear beside these; Codex lists both rather than merging them.
+
 ## Repo layout
 
 | Path | What it holds | Phase |
