@@ -13,7 +13,12 @@ document they belong to, and significant decisions in `notes/`.
 
 ## Unreleased
 
-Nothing yet.
+### Documentation
+
+- Shared skills for every AI tool: `project-start`, `project-handoff`, `project-sync`,
+  `project-review`, `project-plan` and `project-audit`, kept once in `.agents/skills/` with thin
+  Claude Code adapters in `.claude/skills/`. Each runs only when asked for by name. Described in
+  `AGENTS.md` section 10 and README "Shared skills". No change to the app.
 
 ## 2026-11-28
 

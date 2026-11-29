@@ -15,6 +15,9 @@ applies to Claude Code and the Claude desktop app.
   no Supabase link, which is the safe default: do not copy or symlink the developer's `.env` into
   one unless the assignment needs the hosted project and says so.
 - Branches made here are named `claude/<topic>`.
+- `.claude/skills/project-*/SKILL.md` are adapters only: each tells Claude Code to read the
+  shared procedure in `.agents/skills/` (`AGENTS.md` section 10), and is set to run only when
+  typed (`/project-start` and so on). Edit the procedure there, never here.
 - Claude Code's per-user memory is a convenience for one person's sessions. Anything the project
   depends on goes in the repository, where every tool and person can read it.
 
