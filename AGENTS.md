@@ -57,6 +57,7 @@ Read what the assignment touches, not everything.
 | `docs/TESTING.md` | Environments, test commands, what is and is not covered |
 | `docs/DEPLOYMENT.md` | How a change reaches production, and in what order |
 | `docs/OPERATIONS.md` | Who owns which account, shared infrastructure, admin procedures |
+| `docs/EMPLOYEE-APP-INTEGRATION.md` | Current identity boundary and readiness for the Rexius employee app |
 | `README.md` | Getting started, and the step-by-step runbook for the hosted project |
 | `ROADMAP.md` | What is planned, proposed, or waiting on a decision. Not a work order |
 | `CHANGELOG.md` | What changed, from 2026-11-28 on |
