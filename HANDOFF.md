@@ -4,7 +4,7 @@ A snapshot for whoever picks the work up next. Rewrite it when it stops being tr
 a history (that is `CHANGELOG.md`). It describes `main`. Work on a branch is described in that
 branch's pull request and folded in here when it merges.
 
-**Last updated:** 2026-11-30, with the agent guardrails change.
+**Last updated:** 2026-11-29, with the agent guardrails change.
 
 ## State of `main`
 
@@ -71,7 +71,7 @@ retention and on deletion requests, and protection of `main`.
 - Fetch before branching; a local `main` can be well behind `origin/main`.
 - Tests: `npm run backfill:test`, `careers:test`, `market:test`, `csp:check`, `guard:test`, and
   `scripts/test-policies.sql` on a freshly reset local stack. The five npm tests passed on
-  2026-11-30; the policy checks were not run then (no database change).
+  2026-11-29; the policy checks were not run then (no database change).
 - Not done by the guardrails change, and still open: a repository-level git identity on each
   clone (`git config --local user.email`), equivalent permission settings for Codex and
   Antigravity, and confirming the owner named in `.github/CODEOWNERS`.

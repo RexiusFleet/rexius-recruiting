@@ -106,7 +106,7 @@ Not approved. Evidence for each is in `docs/SECURITY-PRIVACY.md` section 5.
    what is missing; a marker on applications whose file copy failed.
 4. A review step for new form questions: import only mapped questions, or flag unmapped ones.
 5. Refresh `forms.questions` from Jotform, or stop relying on it for the file-copy gate.
-6. ~~A confirmation prompt before the backfill writes to the hosted project.~~ Done 2026-11-30
+6. ~~A confirmation prompt before the backfill writes to the hosted project.~~ Done 2026-11-29
    for every script that loads `.env`: `ALLOW_PRODUCTION=1` (`scripts/lib/production-guard.mjs`).
 7. Protect stage, assignee and tags from silent overwrite the way notes are.
 8. One definition of "reached Hired" across the manager view and the reports.

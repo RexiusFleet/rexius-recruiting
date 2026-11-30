@@ -4,7 +4,7 @@ The one shared instruction file for this repository. Tool-specific files (`CLAUD
 `GEMINI.md`) import or point to it and add only what is particular to that tool; never copy
 shared rules into them.
 
-Last updated: 2026-11-30.
+Last updated: 2026-11-29.
 
 ## 1. What this is
 
