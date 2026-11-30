@@ -18,7 +18,8 @@ port = 54321
 # Schemas to expose in your API. Tables, views and stored procedures in this schema will get API
 # endpoints. `public` and `graphql_public` schemas are included by default.
 # HOSTED PROJECT TOO: `recruiting` must also be added to "Exposed schemas" in the dashboard
-# (Project Settings -> Data API). See README.md step 5. `public` stays listed for the inventory app.
+# (Project Settings -> Data API). See README.md step 5. `public` stays listed as the default; the
+# inventory app's own schema, `apparel`, is exposed in the dashboard and is not needed locally.
 schemas = ["public", "graphql_public", "recruiting"]
 # Extra schemas to add to the search_path of every request.
 extra_search_path = ["public", "extensions"]

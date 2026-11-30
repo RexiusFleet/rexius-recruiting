@@ -1932,7 +1932,8 @@ If the runner reports a certificate error ("self-signed certificate in certifica
 ### 5. Expose the `recruiting` schema in the Data API
 
 Dashboard → **Project Settings** → **Data API** → **Exposed schemas** → add `recruiting` → Save.
-Leave `public` in the list; the inventory app uses it.
+Leave `public` and `apparel` in the list: the inventory app uses `apparel` (it moved out of
+`public` on 2026-10-27), and taking a schema off the list is a project-wide change.
 
 Check from a terminal (replace the two placeholders):
 
