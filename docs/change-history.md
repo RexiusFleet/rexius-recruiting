@@ -6,10 +6,7 @@ lived in `CLAUDE.md` until 2026-11-27; it moved here so that file stays short en
 the start of every session. **Before changing a feature listed here, read its entry**: several
 carry rules that are not obvious from the code (what must ship together, what a job never does).
 
-**Frozen on 2026-11-28.** This file is the record through 2026-11-27 and gets no new entries.
-Later changes go in `CHANGELOG.md`, with the rules they set written into the topic document they
-belong to (`AGENTS.md` section 9). Where an entry below says "section N", it means the old
-`CLAUDE.md`; the table in `CLAUDE.md` says where each section now lives.
+Add a new entry at the end when a change lands, and its one line to the index in `CLAUDE.md`.
 
 - **manual application entry** (PR 8, branch `claude/manual-applications`, 2026-10-26) adds the "Add application" form for paper applications with scans, migrations `20261030000100` to `20261030000300`, and 21 policy checks. Its view migration appends after Phase 7's `furthest_stage_id`, so on the hosted project Phase 7's migrations go first. README "What the manual-entry change created" has the details.
 

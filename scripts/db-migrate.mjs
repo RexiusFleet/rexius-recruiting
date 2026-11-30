@@ -34,7 +34,6 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
-import { requireProductionOk } from "./lib/production-guard.mjs";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const migrationsDir = join(repoRoot, "supabase", "migrations");
@@ -86,7 +85,6 @@ if (!process.env.SUPABASE_DB_URL && existsSync(envFile) && typeof process.loadEn
   process.loadEnvFile(envFile);
 }
 const dbUrl = process.env.SUPABASE_DB_URL;
-if (dbUrl) requireProductionOk("db-migrate", { database: dbUrl });
 if (!dbUrl) {
   console.error(
     "SUPABASE_DB_URL is not set.\n" +

@@ -1,126 +1,15 @@
 # Rexius Recruiter
 
-An internal web app for Rexius' recruiting lead, HR team and hiring managers. It logs every job
-application from Rexius' Jotform application forms, tracks each one through the hiring pipeline,
-keeps positions, postings and channel spend in one place, and reports on recruiting.
+A standalone web app for Rexius' recruiting lead, HR team, and hiring managers. It logs every
+job application from three Jotform forms, tracks each one through the pipeline, keeps positions,
+postings, and channel spend in one place, and reports on recruiting. `CLAUDE.md` is the full
+brief; this file is the operator's guide.
 
-**Status:** live at https://rexiusfleet.github.io/rexius-recruiting/ and holding real applicants'
-information. Only people an admin has added can sign in. `HANDOFF.md` says where development
-stands.
-
-**Stack:** static HTML, CSS and JavaScript in `web/` (no build step), published to GitHub Pages;
-one Supabase project for the database, sign-in, file storage and Edge Functions, shared with the
-inventory app and named **AM Projects** in the dashboard (ref `hibjqcgitqtgmkurghlw`; it was named
-Apparel until November 2026; every tool here connects by ref, not by name). This app owns the
-Postgres schema `recruiting`.
-
-This file is the getting-started guide and the operator's runbook for the hosted project. It is
-long because it also keeps a record of what each phase created; the sections from "Manual steps
-in Supabase" onward are the runbook.
-
-## Where to find things
-
-| You want | Read |
-| --- | --- |
-| The rules for working in this repository (people and AI tools) | `AGENTS.md` |
-| Where development stands today | `HANDOFF.md` |
-| What the app is for and what is out of scope | `SPEC.md` |
-| How recruiting works in the app | `docs/BUSINESS-RULES.md` |
-| How it is built | `ARCHITECTURE.md`, `docs/DATA-MODEL.md`, `docs/database-conventions.md` |
-| Sign-in, roles, who can see what | `docs/SECURITY-PRIVACY.md` |
-| What applicant information is kept and for how long | `docs/DATA-GOVERNANCE.md` |
-| The Jotform forms and the import | `docs/JOTFORM-INTEGRATION.md` |
-| How to test safely | `docs/TESTING.md` |
-| How a change is released | `docs/DEPLOYMENT.md` |
-| Who owns which account; shared infrastructure; admin tasks | `docs/OPERATIONS.md` |
-| What moving sign-in to the Rexius employee app would need | `docs/EMPLOYEE-APP-INTEGRATION.md` |
-| What is planned or awaiting a decision | `ROADMAP.md` |
-| What changed | `CHANGELOG.md`; before 2026-11-28, `docs/change-history.md` |
-
-## Getting started
-
-Needs Node 22 or newer, and Docker for the local Supabase stack. Nothing below touches the hosted
-project or any real data.
-
-```sh
-npm install
-npx supabase start
-npx supabase db reset
-npm run serve
-```
-
-Open http://localhost:3000 and sign in as one of the invented local users (`docs/TESTING.md`
-lists them). Run the tests with `npm run backfill:test`, `npm run careers:test`,
-`npm run market:test` and `npm run csp:check`.
-
-**Before running anything else,** read the command table in `AGENTS.md` section 5. Several npm
-scripts (`db:migrate`, `backfill`, `purge:unmatched`, `db:make-admin`) act on whatever the
-gitignored `.env` points at, which is normally production, and merging to `main` publishes the
-site. Since 2026-11-29 each of them stops with "refusing to run" when it would reach anything
-outside this machine, until it is started as `ALLOW_PRODUCTION=1 npm run <script>`; the commands
-written later in this file for the hosted project need that prefix. Configuration is by environment variable; `.env.example` and
-`supabase/functions/.env.example` name each one and say what it is for. No secret value belongs
-in this repository, which is public.
-
-## Shared skills
-
-Six routine procedures can be started with one short command from any AI development tool, so
-that moving between tools does not mean re-explaining how to begin, hand over or review.
-
-| Skill | What it does |
-| --- | --- |
-| `project-start` | Reads the instructions and handoff, inspects git, reports where things stand, waits. Read-only |
-| `project-handoff` | Rewrites `HANDOFF.md` (and documents the work made untrue) for the next developer or agent. Documents only |
-| `project-sync` | Tells a running session what another agent changed, and what that does to its assumptions and plans. Read-only |
-| `project-review` | Independent review of a branch, pull request, commit range or uncommitted diff. Read-only |
-| `project-plan` | Implementation plan for an assignment you supply. Implements nothing |
-| `project-audit` | Independent audit of the implementation against the documents. Read-only |
-
-**Invoking them.** Text after the name is passed to the skill (a focus, a branch, the assignment).
-
-| Tool | Type | Reads the skill from |
-| --- | --- | --- |
-| Codex (CLI, IDE extension) | `$project-start`, or pick it from `/skills` | `.agents/skills/` |
-| Antigravity | `/project-start`, or name the skill in the message | `.agents/skills/` |
-| Claude Code | `/project-start` | `.claude/skills/`, which points to `.agents/skills/` |
-| Any other tool | "Read `.agents/skills/project-start/SKILL.md` and follow it" | `.agents/skills/` |
-
-**Where the instructions live.** `.agents/skills/<name>/SKILL.md` is the only copy of each
-procedure. Two small files beside it are tool settings, not instructions:
-
-- `.agents/skills/<name>/agents/openai.yaml` tells Codex not to run the skill on its own judgement.
-- `.claude/skills/<name>/SKILL.md` is a few lines telling Claude Code to read the canonical file,
-  with `disable-model-invocation: true` so it runs only when typed. Claude Code does not read
-  `.agents/skills/` itself.
-
-**Maintaining them.**
-
-- Change a procedure in `.agents/skills/<name>/SKILL.md` only. Never paste it into an adapter,
-  `AGENTS.md` or this file.
-- Keep the skills general: the same six folders are meant to be copied unchanged into other
-  repositories. What is particular to this project belongs in `AGENTS.md` and the documents it
-  lists, which every skill reads first and treats as overriding.
-- The folder name and the `name:` line must match, lower case with hyphens. A new or renamed
-  skill needs all three files, and a row in the tables here and in `AGENTS.md` section 10.
-- The skills are instructions, not enforcement. Nothing technical stops a tool from editing a
-  file during a "read-only" skill; the tool's own permission settings do that.
-- This repository is public and so are these files. Nothing confidential goes in them. They are
-  outside `web/`, so they are not part of the published site.
-
-**Known limits, as of 2026-11-28.**
-
-- Checked against each vendor's current documentation: the folder locations, the file format,
-  and the settings above. None of the three tools has yet been run against these files in this
-  repository: the first invocation in each is the test.
-- Antigravity's documentation describes no setting that stops it choosing a skill by itself. Each
-  skill's description and opening lines say to run only when invoked by name, and
-  `project-handoff` tells the agent to stop and ask otherwise. That is guidance to the model, not
-  a lock.
-- Codex's documentation names `$` and `/skills` for the CLI and IDE extension, and does not say
-  how the desktop app invokes a skill.
-- Tools may need a new conversation or a restart before they see a new or renamed skill.
-- A person's own skills with the same names in a user-level folder (for example
-  `~/.agents/skills/`) would appear beside these; Codex lists both rather than merging them.
+Backend: one Supabase project shared with the inventory app, named **AM Projects** in the
+dashboard (ref `hibjqcgitqtgmkurghlw`; it was named Apparel until November 2026). The name is
+only a label: every tool here connects by ref, not by name. This app owns the
+Postgres schema `recruiting`). Frontend: static HTML/JS in `web/`, run locally during development and
+published to GitHub Pages at https://rexiusfleet.github.io/rexius-recruiting/ (step 13).
 
 ## Repo layout
 
@@ -152,7 +41,7 @@ procedure. Two small files beside it are tool settings, not instructions:
 | `.claude/launch.json` | Lets the Claude desktop app start `npx serve web` on port 3000 for the in-app browser | 6 |
 | `.github/workflows/pages.yml` | Publishes `web/` to GitHub Pages on every push to `main`, writing `config.js` from two repository variables on the way (step 13) | 8 |
 | `scripts/make-profile.sql` | Give an invited user a role by pasting into SQL Editor. The Users page does this now; the script is the fallback when no admin can sign in | 8 |
-| `docs/` | The topic documents listed under "Where to find things", plus `database-conventions.md`, `positions-seed.csv` (seeded in Phase 3; department, manager and pay still to fill), `applicant-summary-rules.md` (what applicant summaries send, return and never say; for HR) | 2+ |
+| `docs/` | `database-conventions.md`, `positions-seed.csv` (seeded in Phase 3; department, manager and pay still to fill), `applicant-summary-rules.md` (what applicant summaries send, return and never say; for HR) | 2+ |
 | `reference/` | Jotform question maps, submission shape, the Phase 0 prototype | 0 |
 
 ## What Phase 2 created in the database
@@ -2168,7 +2057,7 @@ simpler way locally. Starting only what the current phases need is faster:
 `npx supabase start -x realtime,imgproxy,inbucket,edge-runtime,logflare,vector,supavisor`
 (keep `storage-api`; the backfill uploads to it).
 
-(Superseded 2026-11-28: development uses invented data only, `AGENTS.md` section 2. The next sentence records the earlier practice.) To fill the local stack with real applications, follow step 10 with `SUPABASE_URL` set to
+To fill the local stack with real applications, follow step 10 with `SUPABASE_URL` set to
 `http://127.0.0.1:54321` and the local service-role key from `npx supabase status`; start with
 `--limit 25`.
 
@@ -2261,7 +2150,7 @@ repository variables and branch protection are theirs to change (an owner can al
 sign-in card, and nothing else, because every piece of data is behind Supabase Auth and
 row-level security and the page ships only the public key.
 
-1. **Pages on a private repository.** (Written when the repository was private. It has since been made public, which is the second option below; checked 2026-11-28.) `rexius-recruiting` is private, and GitHub only publishes
+1. **Pages on a private repository.** `rexius-recruiting` is private, and GitHub only publishes
    Pages from a private repository on a paid plan (GitHub Pro for a personal account, Team for an
    organization). Open **Settings → Pages**; if it asks you to upgrade, either upgrade the plan
    or make the repository public (**Settings → General → Danger Zone → Change visibility**), as
@@ -2606,7 +2495,7 @@ from the local stack is ever synced to the hosted project except by an explicit 
 
 - **Jotform** remains the source of record and holds the complete submissions, including the
   fields this app never imports. Its access is managed in Jotform, separately from this app.
-- **GitHub**: the repository is public (checked 2026-11-28; this line said private until then) and holds no applicant data and no secrets. The
+- **GitHub**: the repository is private and holds no applicant data and no secrets. The
   `reference/` files have blanked values and the seed data is invented. Keep it that way: never
   commit an export, a log with applicant rows, or a screenshot with real names.
 - **Browser downloads**: the CSV exports (applications, and each report) are plain files on
@@ -2635,6 +2524,5 @@ numbers and confirm only the invented ones appear.
 ## Conventions
 
 See `docs/database-conventions.md` for the rules every migration follows (schema, grants, RLS,
-naming, personal-information handling). The phase plan is in `SPEC.md` and the Jotform field maps
-are in `docs/JOTFORM-INTEGRATION.md`. Where this file says "CLAUDE.md section N", the table in
-`CLAUDE.md` says where that section now lives.
+naming, personal-information handling). The phase plan and the Jotform field maps are in
+`CLAUDE.md`.

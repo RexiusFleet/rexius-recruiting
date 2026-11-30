@@ -29,7 +29,6 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { FORM, QUESTIONS, SKIP_TYPES } from "./spanish-2026.translations.mjs";
-import { requireProductionOk } from "../lib/production-guard.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = join(here, "..", "..");
@@ -42,7 +41,6 @@ const opt = (name, dflt) => { const i = args.indexOf(name); return i >= 0 && arg
 const DRY = flag("--dry-run"), TEST = flag("--test"), KEEP = flag("--keep");
 const SOURCE = opt("--source", "260115636145148");
 const BASE = (process.env.JOTFORM_API_BASE || "https://api.jotform.com").replace(/\/$/, "");
-requireProductionOk("jotform:spanish-form", { Jotform: BASE });
 const KEY = process.env.JOTFORM_API_KEY;
 if (!KEY) { console.error("JOTFORM_API_KEY is not set (shell or .env at the repo root)."); process.exit(1); }
 

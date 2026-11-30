@@ -36,7 +36,6 @@ jobs:
       - run: npm run careers:test
       - run: npm run market:test
       - run: npm run csp:check
-      - run: npm run guard:test
 
   policies:
     runs-on: ubuntu-latest
