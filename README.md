@@ -2150,7 +2150,7 @@ repository variables and branch protection are theirs to change (an owner can al
 sign-in card, and nothing else, because every piece of data is behind Supabase Auth and
 row-level security and the page ships only the public key.
 
-1. **Pages on a private repository.** `rexius-recruiting` is private, and GitHub only publishes
+1. **Pages on a private repository.** (Written when the repository was private. It has since been made public, which is the second option below; checked 2026-11-28.) `rexius-recruiting` was private, and GitHub only publishes
    Pages from a private repository on a paid plan (GitHub Pro for a personal account, Team for an
    organization). Open **Settings → Pages**; if it asks you to upgrade, either upgrade the plan
    or make the repository public (**Settings → General → Danger Zone → Change visibility**), as
@@ -2495,7 +2495,7 @@ from the local stack is ever synced to the hosted project except by an explicit 
 
 - **Jotform** remains the source of record and holds the complete submissions, including the
   fields this app never imports. Its access is managed in Jotform, separately from this app.
-- **GitHub**: the repository is private and holds no applicant data and no secrets. The
+- **GitHub**: the repository is public (checked 2026-11-28) and holds no applicant data and no secrets. The
   `reference/` files have blanked values and the seed data is invented. Keep it that way: never
   commit an export, a log with applicant rows, or a screenshot with real names.
 - **Browser downloads**: the CSV exports (applications, and each report) are plain files on
