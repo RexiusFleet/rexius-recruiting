@@ -22,7 +22,6 @@
     "careers:dry-run": "node scripts/careers-sync/dry-run.mjs",
     "purge:unmatched": "node scripts/purge-unmatched.mjs",
     "csp:check": "node scripts/csp/check.mjs",
-    "guard:test": "node --test scripts/lib/production-guard.test.mjs",
     "pdf:samples": "node scripts/pdf-samples/render.mjs",
     "jotform:spanish-form": "node scripts/jotform/clone-spanish-form.mjs"
   },

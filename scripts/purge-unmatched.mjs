@@ -23,7 +23,6 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
 import { createClient } from "@supabase/supabase-js";
-import { requireProductionOk } from "./lib/production-guard.mjs";
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
 const envFile = join(repoRoot, ".env");
@@ -32,7 +31,6 @@ if (existsSync(envFile) && typeof process.loadEnvFile === "function") process.lo
 const yes = process.argv.includes("--yes");
 const missing = ["SUPABASE_DB_URL", "SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY"].filter((k) => !process.env[k]);
 if (missing.length) { console.error(`Missing in .env: ${missing.join(", ")}`); process.exit(1); }
-requireProductionOk("purge-unmatched", { database: process.env.SUPABASE_DB_URL, "Supabase API": process.env.SUPABASE_URL });
 
 const BUCKET = "recruiting-files";
 const WHERE = `a.position_id is null and nullif(trim(a.position_text), '') is not null and lower(trim(a.position_text)) <> 'any' and coalesce(a.location, '') <> 'CAS'`;

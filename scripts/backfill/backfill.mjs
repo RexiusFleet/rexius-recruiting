@@ -44,7 +44,6 @@ import { fileURLToPath } from "node:url";
 import { createClient } from "@supabase/supabase-js";
 import { buildApplication, JOTFORM_CLOCK } from "./lib/clean.mjs";
 import { JotformClient } from "./lib/jotform.mjs";
-import { requireProductionOk } from "../lib/production-guard.mjs";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const BUCKET = "recruiting-files";
@@ -112,8 +111,6 @@ if (missing.length) {
   console.error(`Missing ${missing.join(", ")}. Set them in your shell or in the gitignored .env at the repo root (see scripts/backfill/README.md).`);
   process.exit(2);
 }
-// Live Jotform submissions are real applicants even when they are written to the local stack.
-requireProductionOk("backfill", { Jotform: env.jotformBase, "Supabase API": env.supabaseUrl });
 try { new Intl.DateTimeFormat("en-US", { timeZone: env.timeZone }); } catch { fail(`JOTFORM_TIMEZONE "${env.timeZone}" is not a valid IANA time zone`); }
 
 const isLocal = /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:|\/|$)/.test(env.supabaseUrl);

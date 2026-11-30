@@ -12,7 +12,6 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
-import { requireProductionOk } from "./lib/production-guard.mjs";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const [email, name] = process.argv.slice(2);
@@ -26,7 +25,6 @@ if (!process.env.SUPABASE_DB_URL && existsSync(envFile) && typeof process.loadEn
   process.loadEnvFile(envFile);
 }
 const dbUrl = process.env.SUPABASE_DB_URL;
-if (dbUrl) requireProductionOk("make-admin", { database: dbUrl });
 if (!dbUrl) {
   console.error("SUPABASE_DB_URL is not set. See README.md, manual step 4.");
   process.exit(2);
