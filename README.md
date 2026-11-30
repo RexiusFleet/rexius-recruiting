@@ -33,6 +33,7 @@ in Supabase" onward are the runbook.
 | How to test safely | `docs/TESTING.md` |
 | How a change is released | `docs/DEPLOYMENT.md` |
 | Who owns which account; shared infrastructure; admin tasks | `docs/OPERATIONS.md` |
+| What moving sign-in to the Rexius employee app would need | `docs/EMPLOYEE-APP-INTEGRATION.md` |
 | What is planned or awaiting a decision | `ROADMAP.md` |
 | What changed | `CHANGELOG.md`; before 2026-11-28, `docs/change-history.md` |
 
@@ -55,7 +56,9 @@ lists them). Run the tests with `npm run backfill:test`, `npm run careers:test`,
 **Before running anything else,** read the command table in `AGENTS.md` section 5. Several npm
 scripts (`db:migrate`, `backfill`, `purge:unmatched`, `db:make-admin`) act on whatever the
 gitignored `.env` points at, which is normally production, and merging to `main` publishes the
-site. Configuration is by environment variable; `.env.example` and
+site. Since 2026-11-29 each of them stops with "refusing to run" when it would reach anything
+outside this machine, until it is started as `ALLOW_PRODUCTION=1 npm run <script>`; the commands
+written later in this file for the hosted project need that prefix. Configuration is by environment variable; `.env.example` and
 `supabase/functions/.env.example` name each one and say what it is for. No secret value belongs
 in this repository, which is public.
 

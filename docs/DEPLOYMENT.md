@@ -24,7 +24,8 @@ Merging publishes the site within minutes, and the site assumes the database and
 talks to are already current. So:
 
 1. **Tests** pass on the pull request (`docs/TESTING.md`).
-2. **Migration** applied to the hosted project: `npm run db:status`, then `npm run db:migrate`.
+2. **Migration** applied to the hosted project: `ALLOW_PRODUCTION=1 npm run db:status`, then
+   `ALLOW_PRODUCTION=1 npm run db:migrate` (without the prefix both refuse to leave this machine).
    Each file runs in one transaction and is recorded in `recruiting.schema_migrations`.
 3. **Edge Functions** the change touches, deployed.
 4. **Secrets** the change needs, set by an Administrator.
@@ -99,7 +100,7 @@ No restore has been rehearsed.
 | Deploy needs approval | **None.** A push to `main` deploys. The `github-pages` environment could carry required reviewers; not verified |
 | A secret key cannot be deployed to the site | Enforced by workflow for the common key formats |
 | Workflow permissions are minimal | Enforced: read contents, write Pages |
-| Production migrations need approval | **Convention.** Anyone holding the connection string can run them |
+| Production migrations need approval | **Convention**, with a guard against accidents: the scripts refuse a hosted target unless started with `ALLOW_PRODUCTION=1`. Anyone holding the connection string can still run them |
 | Function deploys need approval | **Convention.** Anyone with a Developer seat and the CLI can deploy |
 | Destructive migrations get a second look | **Convention** |
 | AI agents do not push, merge or deploy unasked | **Convention** (`AGENTS.md`), plus whatever the tool's own permission prompts enforce |
