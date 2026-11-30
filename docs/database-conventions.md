@@ -6,7 +6,8 @@ must not drift from them without updating this file.
 ## Schema and ownership
 
 - Everything the app owns is in schema `recruiting`: tables, views, enums, functions, triggers.
-  Nothing is created in `public`, which belongs to the inventory app sharing the project.
+  Nothing is created in `public`, or in `apparel`, the schema of the inventory app sharing the
+  project (its tables moved there from `public` on 2026-10-27).
 - `auth.users` is shared with the inventory app. Each app has its own `profiles` table in its own
   schema; a person can have a row in both.
 - Storage uses the private bucket `recruiting-files`, created by migration (`insert into
