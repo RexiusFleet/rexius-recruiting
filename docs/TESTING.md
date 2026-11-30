@@ -66,6 +66,7 @@ stack's Auth email goes to a local mail catcher.
 | `npm run backfill:test` | 22 | Import cleanup per form, never-import fields, licence-class guard, dates and the Eastern clock; file download allowlist, redirects, size cap, key never sent off-host | Nothing |
 | `npm run careers:test` | 28 | Careers feed parsing, pay-line reading, the sync's planning rules | Nothing |
 | `npm run market:test` | 8 | Market-check link classification | Nothing |
+| `npm run guard:test` | 7 | The production guard: local and hosted addresses told apart, refusal without `ALLOW_PRODUCTION=1` in the shell, a value set later (as `.env` would) ignored, no credential printed | Nothing |
 | `npm run csp:check` | 3 | Integrity hashes and the frame-script hash in `web/index.html` | `npm install` |
 | `scripts/test-policies.sql` | about 315 | Access as admin, hr, manager, no profile, password-only session, temporary password, `anon` and `service_role`, for every table, view and storage prefix; triggers and guards; every table has RLS on; every privileged function pins its search path; the manager view's column list is pinned | Local stack, fresh `db reset` |
 
@@ -78,7 +79,7 @@ docker exec -i supabase_db_rexius-recruiting psql -U postgres -d postgres -v ON_
 Every line should begin `PASS`. In a git worktree the container name follows the folder; find it
 with `docker ps --format '{{.Names}}' | grep supabase_db_`.
 
-`.github/workflows/tests.yml` runs all five on every pull request and on `main`, with no secret
+`.github/workflows/tests.yml` runs all six on every pull request and on `main`, with no secret
 and no contact with the hosted project. Passing is not required before merging unless a
 repository owner turns that on (`docs/DEPLOYMENT.md`).
 

@@ -4,12 +4,16 @@ A snapshot for whoever picks the work up next. Rewrite it when it stops being tr
 a history (that is `CHANGELOG.md`). It describes `main`. Work on a branch is described in that
 branch's pull request and folded in here when it merges.
 
-**Last updated:** 2026-11-28, after the documentation framework merged.
+**Last updated:** 2026-11-30, with the agent guardrails change.
 
 ## State of `main`
 
-- The last change merged is pull request 66 (2026-11-28): the documentation framework, with
-  `AGENTS.md` as the shared instruction file. It changed no code. The last change to the app was
+- The documentation framework (pull request 66), the six shared skills (pull request 68) and
+  `docs/EMPLOYEE-APP-INTEGRATION.md` (commit `0df3b30`, pushed straight to `main`) landed on
+  2026-11-28 and changed no code. The guardrails change after them added
+  `scripts/lib/production-guard.mjs`, `.claude/settings.json` and `.github/CODEOWNERS`.
+- **Hosted steps now need a prefix:** `ALLOW_PRODUCTION=1 npm run db:migrate` and the like.
+  Without it the scripts refuse to leave this machine. The last change to the app was
   pull request 65 (Pages deploy retry, 2026-11-27); the last feature was position suggestions
   (pull request 64).
 - The app is live and feature-complete through Phase 9b plus the later changes listed in
@@ -65,6 +69,9 @@ retention and on deletion requests, and protection of `main`.
 - The Supabase project is shared with another app. Never `supabase db push` or `config push`.
 - Before changing a feature, read its entry in `docs/change-history.md`.
 - Fetch before branching; a local `main` can be well behind `origin/main`.
-- Tests: `npm run backfill:test`, `careers:test`, `market:test`, `csp:check`, and
-  `scripts/test-policies.sql` on a freshly reset local stack. They were not run for the
-  documentation assignment, which changed nothing they cover.
+- Tests: `npm run backfill:test`, `careers:test`, `market:test`, `csp:check`, `guard:test`, and
+  `scripts/test-policies.sql` on a freshly reset local stack. The five npm tests passed on
+  2026-11-30; the policy checks were not run then (no database change).
+- Not done by the guardrails change, and still open: a repository-level git identity on each
+  clone (`git config --local user.email`), equivalent permission settings for Codex and
+  Antigravity, and confirming the owner named in `.github/CODEOWNERS`.

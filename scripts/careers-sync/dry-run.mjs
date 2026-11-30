@@ -11,6 +11,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
+import { requireProductionOk } from "../lib/production-guard.mjs";
 import {
   CAREERS_FEED, TAG_LOCATIONS, feedProblem, normalizeUrl, pageFromEntry, parseFeed, payLabel, planSync, tagFeedUrl,
 } from "../../supabase/functions/_shared/careers.mjs";
@@ -19,6 +20,7 @@ const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const envFile = join(repoRoot, ".env");
 if (existsSync(envFile) && typeof process.loadEnvFile === "function") process.loadEnvFile(envFile);
 if (!process.env.SUPABASE_DB_URL) { console.error("Missing in .env: SUPABASE_DB_URL"); process.exit(1); }
+requireProductionOk("careers dry-run", { database: process.env.SUPABASE_DB_URL });
 
 const UA = "RexiusRecruiter-careers-sync/1.0 (+https://rexius.com/blogs/careers)";
 const getText = async (url) => {

@@ -59,7 +59,8 @@ Grouped by who can make them. Until decided, the app's current behaviour stands.
 
 **IT and the organization's administrators**
 
-- Which AI development tools are approved for Rexius code, and under which accounts.
+- Which AI development tools are approved for Rexius code, and under which accounts; and which
+  connectors those accounts may have attached while working on Rexius code.
 - A second tracker admin, and a second person able to run a release.
 - Who the owners and administrators are in GitHub, Supabase, Jotform and the Claude Console; a
   periodic review of seats; multi-factor on each.
@@ -70,7 +71,8 @@ Grouped by who can make them. Until decided, the app's current behaviour stands.
 
 **Repository owners (GitHub)**
 
-- Protect `main`: require a pull request and the two test jobs. Today anyone with write access can
+- Protect `main`: require a pull request, the two test jobs and code-owner review
+  (`.github/CODEOWNERS` lists the instruction files). Today anyone with write access can
   push to `main`, which publishes the site.
 - Required reviewers on the `github-pages` environment.
 - A web address of its own for the tracker (README "A web address of its own"), unless the
@@ -104,7 +106,8 @@ Not approved. Evidence for each is in `docs/SECURITY-PRIVACY.md` section 5.
    what is missing; a marker on applications whose file copy failed.
 4. A review step for new form questions: import only mapped questions, or flag unmapped ones.
 5. Refresh `forms.questions` from Jotform, or stop relying on it for the file-copy gate.
-6. A confirmation prompt before the backfill writes to the hosted project.
+6. ~~A confirmation prompt before the backfill writes to the hosted project.~~ Done 2026-11-30
+   for every script that loads `.env`: `ALLOW_PRODUCTION=1` (`scripts/lib/production-guard.mjs`).
 7. Protect stage, assignee and tags from silent overwrite the way notes are.
 8. One definition of "reached Hired" across the manager view and the reports.
 9. An alert when the webhook, a daily job or a deploy fails.

@@ -14,6 +14,13 @@ applies to Claude Code and the Claude desktop app.
 - Sessions usually run in a git worktree under `.claude/worktrees/`. A worktree has no `.env` and
   no Supabase link, which is the safe default: do not copy or symlink the developer's `.env` into
   one unless the assignment needs the hosted project and says so.
+- `.claude/settings.json` is checked in. It refuses outright the three Supabase commands that
+  would break the other app, a force-push, and reading `.env`; it makes Claude Code ask before any
+  command that reaches the hosted project, pushes or merges; and it turns off the claude.ai
+  connectors of whichever account is signed in, so a Jotform or Drive connector is not on hand in
+  this repository. It backs up the rules in `AGENTS.md`; it does not replace them, and a shell
+  command can be worded to slip past a pattern. A connector the desktop app attaches itself may
+  still appear: `AGENTS.md` section 2 applies to it.
 - Branches made here are named `claude/<topic>`.
 - `.claude/skills/project-*/SKILL.md` are adapters only: each tells Claude Code to read the
   shared procedure in `.agents/skills/` (`AGENTS.md` section 10), and is set to run only when
