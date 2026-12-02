@@ -885,7 +885,7 @@
       tr.appendChild(el("td", "col-loc", a.location || "—"));
       var tdP = el("td", "pos"); tdP.appendChild(document.createTextNode(a.positionText || "—")); tdP.appendChild(formTag(a)); tr.appendChild(tdP);
       tr.appendChild(el("td", "col-src", a.source || "—"));
-      var tdS = el("td"); tdS.appendChild(statusControl(a)); tr.appendChild(tdS);
+      var tdS = el("td", "st"); tdS.appendChild(statusControl(a)); tr.appendChild(tdS);
       var tdA = el("td", "att");
       tdA.appendChild(applicationButton(a));
       a.files.forEach(function (f) { tdA.appendChild(fileButton(f, fileIcon(f))); });
@@ -1720,6 +1720,13 @@
   });
   $("moreBtn").addEventListener("click", function () { shown += SHOW_STEP; render(); });
   $("toggleFilters").addEventListener("click", function () { $("filters").classList.toggle("open"); });
+  // Header "More" menu. Only narrow screens show the toggle (styles.css); wide screens show the items as plain buttons.
+  var moreMenu = $("moreMenu"), menuBtn = $("menuBtn");
+  function setMenu(open) { moreMenu.classList.toggle("open", open); menuBtn.setAttribute("aria-expanded", open ? "true" : "false"); }
+  menuBtn.addEventListener("click", function (e) { e.stopPropagation(); setMenu(!moreMenu.classList.contains("open")); });
+  $("moreItems").addEventListener("click", function (e) { if (e.target.closest("button")) setMenu(false); });
+  document.addEventListener("click", function (e) { if (!moreMenu.contains(e.target)) setMenu(false); });
+  document.addEventListener("keydown", function (e) { if (e.key === "Escape" && moreMenu.classList.contains("open")) { setMenu(false); menuBtn.focus(); } });
   $("dClose").addEventListener("click", closeDrawer);
   document.addEventListener("keydown", function (e) { if (e.key !== "Escape") return; if (!$("linkModal").hidden) { $("linkModal").hidden = true; if ($("linkText")) $("linkText").value = ""; } else if (!$("inviteModal").hidden) $("inviteModal").hidden = true; else if (!$("addModal").hidden) closeAddModal(); else if (!$("drawer").hidden) closeDrawer(); });
   $("refreshBtn").addEventListener("click", loadApps);
