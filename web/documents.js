@@ -9,7 +9,7 @@
   var RR = window.RR; if (!RR) return;
   var sb = RR.sb, $ = RR.$, el = RR.el;
 
-  var KIND_LABEL = { description: "Job description", interview_guide: "Interview guide", template: "Template", other: "Other" };
+  var KIND_LABEL = { description: "Job description", interview_guide: "Interview guide", application_form: "Application form", template: "Template", other: "Other" };
   var ROLE_LABEL = { manager: "Everyone (managers too)", hr: "HR and admins", admin: "Admins only" };
   var COLS = "id, title, kind, position_id, storage_path, body, version, min_role, created_by, created_at, updated_at";
   var MAX_BYTES = 25 * 1024 * 1024;
