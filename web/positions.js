@@ -36,6 +36,7 @@
   async function show(param) {
     RR.setHeader("Positions", loaded ? metaLine() : "Loading…");
     if (!loaded) await load();
+    else await loadDocs();
     renderAll();
     refreshDropdowns(false);
     if (param === "new") newPosition({});
@@ -49,7 +50,7 @@
       var q = [
         sb.from("position_aliases").select("id, position_id, alias, location, note, created_at").order("alias"),
         sb.from("postings").select("id, position_id, channel, url, utm_source, utm_campaign, posted_at, ended_at, notes").order("posted_at", { ascending: false }),
-        sb.from("documents").select("id, title, kind, position_id, min_role").order("title")
+        docsQuery()
       ];
       if (st.staff) q.push(sb.from("channel_spend").select("id, posting_id, period_start, period_end, spend, views, applies, notes").order("period_start", { ascending: false }));
       var r = await Promise.all(q);
@@ -61,6 +62,11 @@
     })();
     await loading; loading = null;
   }
+
+  // The document list is read again each time the page is shown, so a description added or
+  // changed on the Documents page shows here (and in the description warning) without a reload.
+  function docsQuery() { return sb.from("documents").select("id, title, kind, position_id, min_role, storage_path").order("title"); }
+  async function loadDocs() { var r = await docsQuery(); if (!r.error) docs = r.data || []; }
 
   // ---------- Derived data ----------
   function funnelStages() { return RR.state().stages.filter(function (s) { return !s.is_terminal || s.is_hired; }); }
@@ -272,7 +278,7 @@
   var SITE_CHANGE_DAYS = 14, SITE_CHANGE_MAX = 8;
   async function loadSite() {
     var r = await Promise.all([
-      sb.from("careers_pages").select("id, url, title, location, pay_text, pay_problem, pay_applied_text, gone_at, last_seen_at, position_id, ignored"),
+      sb.from("careers_pages").select("id, url, title, location, pay_text, pay_problem, pay_applied_text, gone_at, last_seen_at, position_id, ignored, body_text"),
       sb.from("careers_sync_runs").select("id, ran_at, trigger, ok, pages_listed, changes, flags, error").order("ran_at", { ascending: false }).limit(20)
     ]);
     if (r[0].error || r[1].error) { site.loaded = false; return; }
@@ -631,6 +637,21 @@
     });
   }
   function docById(id) { return docs.filter(function (d) { return d.id === id; })[0] || null; }
+  // What applicant summaries and market checks can read for this position's description, said
+  // only when something is missing. Both read a library document's typed text only; a file is
+  // invisible to them. The applicant summary then falls back to the text of a rexius.com job page
+  // linked to the position (careers_pages.body_text); the market checks get the title only.
+  function descriptionGap(p, docId) {
+    var d = docById(docId);
+    if (d && !d.storage_path) return "";
+    var page = site.pages.some(function (pg) { return pg.position_id === p.id && !pg.ignored && pg.body_text && pg.body_text.trim(); });
+    var what = d ? "This description is a file, which applicant summaries and market checks can’t read. "
+                 : "No job description is linked. ";
+    var then = page ? "Summaries use the rexius.com job page’s text instead; market checks get the title only."
+                    : "Summaries and market checks get the title only.";
+    var fix = d ? " To fix it, open the document and choose “Type or paste the text”." : " Add one under Documents as typed text, then pick it here.";
+    return what + then + fix;
+  }
 
   // Folded sections: aliases, postings and the market and national checks are long and rarely
   // needed at a glance, so they start closed with a one-line summary beside the title. Whether one
@@ -723,7 +744,11 @@
     var ld = el("label", null, "Job description (document library)"); var ds = el("select");
     var od = el("option", null, "—"); od.value = ""; ds.appendChild(od);
     docs.filter(function (d) { return d.kind === "description" || d.id === p.description_doc_id; }).forEach(function (d) { var o = el("option", null, d.title); o.value = d.id; if (d.id === p.description_doc_id) o.selected = true; ds.appendChild(o); });
-    ld.appendChild(ds); f.description_doc_id = ds; form.appendChild(ld);
+    ld.appendChild(ds); f.description_doc_id = ds;
+    var descNote = el("div", "hint warn"); ld.appendChild(descNote);
+    function syncDescNote() { var t = isNew ? "" : descriptionGap(p, ds.value || null); descNote.textContent = t; descNote.hidden = !t; }
+    ds.addEventListener("change", syncDescNote); syncDescNote();
+    form.appendChild(ld);
     var btns = el("div", "row");
     var save = el("button", "btn small primary", isNew ? "Add position" : "Save"); save.type = "submit"; btns.appendChild(save);
     var status = el("span", "saving"); btns.appendChild(status);
