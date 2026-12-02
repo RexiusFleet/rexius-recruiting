@@ -80,13 +80,16 @@ button:disabled { cursor: default; opacity: .55; }
 .theme-btn:hover:not(:disabled) { color: var(--ink); }
 .theme-corner { position: fixed; top: calc(12px + env(safe-area-inset-top, 0px)); right: 12px; z-index: 11; }
 #appView:not([hidden]) ~ .theme-corner { display: none; }
+/* Header "More" menu: wide screens show its items as ordinary header buttons; at 860px and below they fold behind More (app.js opens and closes it). */
+.menu, .menu-items { display: contents; }
+.menu-toggle { display: none; }
 /* Buttons that look like links. One style everywhere; .linkish (table names that open a dialog) is the quiet ink-coloured variant. */
 .link, .linkbtn { background: none; border: 0; padding: 0; font: inherit; color: var(--accent); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; text-align: left; }
 
 .notice { margin: 0 24px 10px; padding: 10px 14px; border-radius: var(--radius); background: var(--warn-bg); color: var(--warn-ink); display: flex; gap: 12px; align-items: center; justify-content: space-between; }
 .notice .btn { border-color: currentColor; background: transparent; color: inherit; }
 
-.pipeline { padding: 0 24px 14px; }
+.pipeline { padding: 12px 24px 14px; }
 .records-note { margin: -6px 0 0; padding: 0 24px 12px; }
 .bar { display: flex; height: 10px; border-radius: var(--radius-pill); overflow: hidden; background: var(--line); margin-bottom: 8px; }
 .bar span { display: block; height: 100%; transition: width .25s ease; }
@@ -379,6 +382,33 @@ table.mini th:first-child, table.mini td:first-child { padding-left: 0; }
   .status-select, .status-pill { font-size: var(--fs-xs); }
   .kv { grid-template-columns: 1fr; gap: 2px 0; }
   .kv dt { margin-top: 6px; }
+  .menu { display: block; position: relative; }
+  .menu-toggle { display: inline-block; }
+  .menu-items { display: none; position: absolute; right: 0; top: calc(100% + 6px); z-index: 15; min-width: 200px; padding: 6px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-lg); box-shadow: var(--shadow); }
+  .menu.open .menu-items { display: grid; gap: 2px; }
+  .menu-items .btn { width: 100%; text-align: left; border-color: transparent; background: none; }
+  .menu-items .btn:hover:not(:disabled) { background: var(--hover); }
+}
+/* Phones (640px and below): the stage chips scroll sideways in one row and each application is a stacked card. */
+@media (max-width: 640px) {
+  .top .mark { width: 36px; height: 36px; }
+  .top h1 { font-size: var(--fs-lg); }
+  .chips { flex-wrap: nowrap; overflow-x: auto; margin: 0 -16px; padding: 0 16px 2px; scrollbar-width: none; }
+  .chips::-webkit-scrollbar { display: none; }
+  .chip { flex: none; }
+  #table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  #table, #rows { display: block; }
+  #rows tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "name st" "pos pos" "date att"; gap: 4px 12px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+  #rows td { display: block; padding: 0; border: 0; max-width: none; }
+  #rows td.col-loc, #rows td.col-src { display: none; }
+  #rows td.name { grid-area: name; }
+  #rows td.st { grid-area: st; }
+  #rows td.pos { grid-area: pos; }
+  #rows td.pos .tag { margin: 0 0 0 6px; }
+  #rows td.date { grid-area: date; font-size: var(--fs-sm); }
+  #rows td.att { grid-area: att; justify-self: end; }
+  /* iPhones zoom the page into any field whose text is under 16px when it is tapped. */
+  input:not([type="checkbox"]):not([type="radio"]):not([type="file"]), select, textarea { font-size: 16px !important; }
 }
 /* Users page: Add user delivery choice, sign-in link dialog, invite accept screen */
 #inviteModal fieldset.choice { border: 1px solid var(--line); border-radius: var(--radius); padding: 8px 12px; margin: 0; display: grid; gap: 6px; }
