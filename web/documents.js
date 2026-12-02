@@ -1,4 +1,4 @@
-/* Documents page (Phase 7): the library of job descriptions, interview guides and templates in
+/* Documents page (Phase 7): the library of job descriptions, interview guides, application forms and templates in
  * recruiting.documents. A document is either an uploaded file in bucket recruiting-files under
  * documents/<id>/<file name> (shown in the tracker's file viewer, file-viewer.js) or inline text (body).
  * RLS shows each user the documents their role allows (min_role); admin and hr add, edit,
@@ -133,21 +133,41 @@
     var lr = el("label", null, "Visible to"); var role = el("select"); Object.keys(ROLE_LABEL).forEach(function (k) { var o = el("option", null, ROLE_LABEL[k]); o.value = k; if (d.min_role === k) o.selected = true; role.appendChild(o); }); lr.appendChild(role); r1.appendChild(lr);
     form.appendChild(r1);
     var lp = el("label", null, "Position (optional)"); var pos = RR.positionSelect(d.position_id || null, true); lp.appendChild(pos); form.appendChild(lp);
-    // Content: a file, or inline text. New documents choose; existing ones keep their type
-    // (a file document can be replaced by a new upload, a text one edited in place).
-    var mode = isNew ? "file" : (isFile(d) ? "file" : "text");
-    var lm = null, modeSel = null;
-    if (isNew) {
-      lm = el("label", null, "Content"); modeSel = el("select");
-      [["file", "Upload a file (PDF, Word, …)"], ["text", "Text typed here (templates)"]].forEach(function (p) { var o = el("option", null, p[1]); o.value = p[0]; modeSel.appendChild(o); });
-      lm.appendChild(modeSel); form.appendChild(lm);
-    }
-    var lf = el("label", null, isNew ? "File" : "Replace the file (optional)"); var file = el("input"); file.type = "file"; lf.appendChild(file);
-    if (!isNew && isFile(d)) lf.appendChild(el("div", "hint", "Current: " + RR.fileName(d.storage_path) + ". Uploading a new file bumps the version and removes the old one."));
+    // Content: a file, or typed text. Either kind of document can switch: a file can be replaced
+    // by a new upload or by typed text (the file is then removed), and text by a file.
+    // Applicant summaries and market checks read only typed text, never a file, so a job
+    // description defaults to text and a file description says what it misses.
+    var wasFile = !isNew && isFile(d);
+    var modeTouched = false;
+    var lm = el("label", null, "Content"); var modeSel = el("select");
+    [["text", "Type or paste the text"], ["file", "Upload a file (PDF, Word, …)"]].forEach(function (p) { var o = el("option", null, p[1]); o.value = p[0]; modeSel.appendChild(o); });
+    modeSel.value = isNew ? (d.kind === "description" ? "text" : "file") : (wasFile ? "file" : "text");
+    var mode = modeSel.value;
+    lm.appendChild(modeSel); form.appendChild(lm);
+    var descHint = el("div", "hint warn");
+    form.appendChild(descHint);
+    var lf = el("label", null, wasFile ? "Replace the file (optional)" : "File"); var file = el("input"); file.type = "file"; lf.appendChild(file);
+    if (wasFile) lf.appendChild(el("div", "hint", "Current: " + RR.fileName(d.storage_path) + ". Uploading a new file bumps the version and removes the old one."));
     form.appendChild(lf);
-    var lb = el("label", null, "Text"); var bodyTa = el("textarea"); bodyTa.value = d.body || ""; bodyTa.style.minHeight = "160px"; bodyTa.placeholder = "Hi {name}, thanks for applying to Rexius…"; lb.appendChild(bodyTa); form.appendChild(lb);
-    function syncMode() { mode = modeSel ? modeSel.value : mode; lf.hidden = mode !== "file"; lb.hidden = mode !== "text"; }
-    if (modeSel) modeSel.addEventListener("change", syncMode);
+    var lb = el("label", null, "Text"); var bodyTa = el("textarea"); bodyTa.value = d.body || ""; bodyTa.style.minHeight = "160px"; lb.appendChild(bodyTa);
+    var textHint = el("div", "hint"); lb.appendChild(textHint);
+    form.appendChild(lb);
+    function syncMode() {
+      mode = modeSel.value; lf.hidden = mode !== "file"; lb.hidden = mode !== "text";
+      var isDesc = kind.value === "description";
+      bodyTa.placeholder = isDesc ? "Paste the job description: duties, requirements, licences, schedule, pay…" : "Hi {name}, thanks for applying to Rexius…";
+      textHint.textContent = wasFile && mode === "text" ? "Saving removes the current file (" + RR.fileName(d.storage_path) + "). Download it first if you want to keep it." : "";
+      textHint.hidden = !textHint.textContent;
+      descHint.textContent = isDesc && mode === "file"
+        ? "Applicant summaries and market checks can’t read a file. Paste the description’s text instead (Type or paste the text) so they can use it."
+        : "";
+      descHint.hidden = !descHint.textContent;
+    }
+    modeSel.addEventListener("change", function () { modeTouched = true; syncMode(); });
+    kind.addEventListener("change", function () {
+      if (isNew && !modeTouched) modeSel.value = kind.value === "description" ? "text" : "file";
+      syncMode();
+    });
     syncMode();
     var btns = el("div", "row");
     var save = el("button", "btn small primary", isNew ? "Add document" : "Save"); save.type = "submit"; btns.appendChild(save);
@@ -168,7 +188,8 @@
     form.addEventListener("submit", async function (e) {
       e.preventDefault();
       var f = file.files && file.files[0];
-      if (mode === "file" && isNew && !f) { status.textContent = "Choose a file."; return; }
+      if (mode === "file" && !wasFile && !f) { status.textContent = "Choose a file."; return; }
+      if (mode === "text" && wasFile && !confirm("Replace the file " + RR.fileName(d.storage_path) + " with the typed text? The file is removed.")) return;
       if (mode === "text" && !bodyTa.value.trim()) { status.textContent = "Type the text."; return; }
       if (f && f.size > MAX_BYTES) { status.textContent = "The file is over 25 MB."; return; }
       save.disabled = true; status.textContent = f ? "Uploading…" : "Saving…";
@@ -192,7 +213,10 @@
         if (newPath) await sb.storage.from(RR.BUCKET).remove([newPath]);
         save.disabled = false; status.textContent = ""; RR.notice("Could not save the document: " + RR.errText(r.error)); return;
       }
-      if (newPath && !isNew && d.storage_path && d.storage_path !== newPath) await sb.storage.from(RR.BUCKET).remove([d.storage_path]);
+      if (!isNew && d.storage_path && d.storage_path !== r.data.storage_path) {
+        var rm = await sb.storage.from(RR.BUCKET).remove([d.storage_path]);
+        if (rm.error) RR.notice("Saved, but the old file could not be removed: " + RR.errText(rm.error));
+      }
       if (isNew) docs.push(r.data); else { var i = docs.findIndex(function (x) { return x.id === d.id; }); if (i >= 0) docs[i] = r.data; }
       save.disabled = false; status.textContent = "Saved";
       render(); openDocument(r.data.id);
