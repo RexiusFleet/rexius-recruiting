@@ -1,6 +1,6 @@
 /* Positions page (Phase 7). Lists and edits recruiting.positions, shows applicants per position
  * and a funnel, flags drift between open positions and the application forms' live dropdowns in
- * Jotform, shows what the daily rexius.com careers page sync changed and what it needs staff to
+ * Jotform (as a to-do list of dropdown changes to make there by hand), shows what the daily rexius.com careers page sync changed and what it needs staff to
  * decide, manages position aliases (so applications match), and, for staff, postings, channel
  * spend (per posting, or a month of every paid posting at once), and opening or closing several positions at once from the list.
  * A position is the role, kept for good: each period it was open is an opening, and each change
@@ -162,34 +162,67 @@
     });
     return names;
   }
-  var KIND_ORDER = { "closed-on-form": 0, "open-not-on-form": 1, "unknown-on-form": 2 };
-  // One issue per role, naming the forms it applies to ("English form and Spanish form").
-  function driftIssues() {
-    var st = RR.state(), byKey = {}, issues = [];
-    var forms = dropdownForms(), names = formNames(forms);
-    function add(kind, loc, label, position, form) {
-      var k = kind + "\u0000" + loc + "\u0000" + label.toLowerCase();
-      var i = byKey[k] || (byKey[k] = issues[issues.push({ kind: kind, location: loc, label: label, position: position, forms: [] }) - 1]);
-      var n = names[form.jotform_form_id]; if (i.forms.indexOf(n) < 0) i.forms.push(n);
-    }
+  // The to-do list for Jotform, one entry per form and location dropdown: open roles to add,
+  // closed or draft roles to remove, and choices that match no position here (remove them, or add
+  // the position). Positions match an option by their form label, else their title. The tracker
+  // never edits Jotform; staff make these changes there by hand.
+  function byLabel(a, b) { return a.label.localeCompare(b.label); }
+  function driftTodo() {
+    var st = RR.state(), forms = dropdownForms(), names = formNames(forms), out = [];
     forms.forEach(function (form) {
-      Object.keys(form.dropdowns || {}).forEach(function (loc) {
+      var stored = st.forms.filter(function (f) { return f.jotform_form_id === form.jotform_form_id; })[0] || null;
+      var lists = [];
+      Object.keys(form.dropdowns || {}).sort().forEach(function (loc) {
         var labels = form.dropdowns[loc] || [];
         var atLoc = st.positions.filter(function (p) { return p.location === loc; });
         var open = atLoc.filter(function (p) { return p.status === "open"; });
+        var t = { location: loc, question: questionText(stored, loc), add: [], remove: [], unknown: [] };
         labels.forEach(function (l) {
           var lk = l.toLowerCase();
           if (open.some(function (p) { return labelOf(p).toLowerCase() === lk; })) return;
           var other = atLoc.filter(function (p) { return labelOf(p).toLowerCase() === lk; })[0];
-          add(other ? "closed-on-form" : "unknown-on-form", loc, l, other || null, form);
+          (other ? t.remove : t.unknown).push({ label: l, position: other || null });
         });
         open.forEach(function (p) {
           var lk = labelOf(p).toLowerCase();
-          if (!labels.some(function (l) { return l.toLowerCase() === lk; })) add("open-not-on-form", loc, labelOf(p), p, form);
+          if (!labels.some(function (l) { return l.toLowerCase() === lk; })) t.add.push({ label: labelOf(p), position: p });
         });
+        if (t.add.length + t.remove.length + t.unknown.length) { t.add.sort(byLabel); t.remove.sort(byLabel); t.unknown.sort(byLabel); lists.push(t); }
+      });
+      if (lists.length) out.push({ id: form.jotform_form_id, name: names[form.jotform_form_id], label: form.label, language: form.language, lists: lists });
+    });
+    // English form first, then Spanish, then any other.
+    var LANG_ORDER = { en: 0, es: 1 };
+    return out.sort(function (a, b) { return ((a.language in LANG_ORDER) ? LANG_ORDER[a.language] : 2) - ((b.language in LANG_ORDER) ? LANG_ORDER[b.language] : 2) || String(a.label).localeCompare(String(b.label)); });
+  }
+  // The dropdown's question as the applicant sees it (English part of a bilingual label), from the
+  // stored question map, so staff can find it in the Jotform builder.
+  function questionText(form, loc) {
+    var qid = form && form.field_map && form.field_map.position && form.field_map.position[loc];
+    var q = qid != null && form.questions ? form.questions[String(qid)] : null;
+    var t = q && q.text ? String(q.text).split(/\/\s/)[0].trim() : "";
+    return t;
+  }
+  function todoCount(todo) { return todo.reduce(function (n, f) { return n + f.lists.reduce(function (m, t) { return m + t.add.length + t.remove.length + t.unknown.length; }, 0); }, 0); }
+  function statusWord(p) { return (STATUS_LABEL[p.status] || p.status).toLowerCase(); }
+  function todoText(forms) {
+    var lines = [];
+    forms.forEach(function (f) {
+      f.lists.forEach(function (t) {
+        lines.push(f.name + (f.label && f.label !== f.name ? " (" + f.label + ")" : "") + ", " + t.location + " position dropdown" + (t.question ? " (“" + t.question + "”)" : "") + ":");
+        t.add.forEach(function (x) { lines.push("  Add: " + x.label); });
+        t.remove.forEach(function (x) { lines.push("  Remove: " + x.label + " (" + statusWord(x.position) + " in the tracker)"); });
+        t.unknown.forEach(function (x) { lines.push("  Check: " + x.label + " (no position with this name in the tracker; remove it, or add the position)"); });
+        lines.push("");
       });
     });
-    return issues.sort(function (a, b) { return KIND_ORDER[a.kind] - KIND_ORDER[b.kind] || a.location.localeCompare(b.location) || a.label.localeCompare(b.label); });
+    return lines.join("\n").trim() + "\n";
+  }
+  async function copyPlain(t) {
+    if (navigator.clipboard && navigator.clipboard.writeText) { try { await navigator.clipboard.writeText(t); return true; } catch (e) { /* fall through */ } }
+    var ta = document.createElement("textarea"); ta.value = t; ta.style.position = "fixed"; ta.style.opacity = "0"; document.body.appendChild(ta); ta.select();
+    var ok = false; try { ok = document.execCommand("copy"); } catch (e) { ok = false; }
+    ta.remove(); return ok;
   }
   function metaLine() {
     var st = RR.state();
@@ -227,47 +260,73 @@
     var box = $("posDrift"); box.innerHTML = "";
     // Until Jotform has answered once, show nothing rather than warnings from the stored copy.
     if (!live.data && !live.error) { box.hidden = true; return; }
-    var issues = driftIssues();
-    if (!issues.length && !live.error) { box.hidden = true; return; }
+    var todo = driftTodo(), n = todoCount(todo);
+    if (!n && !live.error) { box.hidden = true; return; }
     box.hidden = false;
     var st = RR.state();
-    box.appendChild(el("h2", null, "Form dropdowns vs open positions"));
-    var ul = el("ul");
-    issues.forEach(function (i) {
-      var li = el("li");
-      var where = i.label + " (" + i.location + ")";
-      if (i.kind === "open-not-on-form") {
-        li.appendChild(el("b", null, "Open role not on the form: "));
-        li.appendChild(document.createTextNode(where));
-      } else if (i.kind === "closed-on-form") {
-        li.appendChild(el("b", null, "Dropdown still lists a " + (STATUS_LABEL[i.position.status] || i.position.status).toLowerCase() + " role: "));
-        li.appendChild(document.createTextNode(where));
-      } else {
-        li.appendChild(el("b", null, "Dropdown lists a role with no position: "));
-        li.appendChild(document.createTextNode(where));
-      }
-      li.appendChild(el("span", "forms", ", " + i.forms.join(" and ") + ". "));
-      if (i.position) li.appendChild(linkBtn("Open", function () { openPosition(i.position.id); }));
-      else if (st.staff) li.appendChild(linkBtn("Add position", function () { newPosition({ title: i.label, location: i.location, jotform_option_label: i.label, status: "open" }); }));
-      ul.appendChild(li);
+    var head = el("div", "drift-head");
+    head.appendChild(el("h2", null, n ? "Jotform to-do: " + n + " dropdown change" + (n === 1 ? "" : "s") : "Jotform dropdowns"));
+    if (todo.length > 1 || (todo.length && todo[0].lists.length > 1)) head.appendChild(copyBtn("Copy the whole list", function () { return todoText(todo); }));
+    box.appendChild(head);
+    todo.forEach(function (f) {
+      f.lists.forEach(function (t) {
+        var sec = el("div", "drift-list");
+        var h = el("h3", null, f.name + " · " + t.location);
+        sec.appendChild(h);
+        if (t.question) sec.appendChild(el("div", "drift-q", "“" + t.question + "”"));
+        var ul = el("ul");
+        t.add.forEach(function (x) {
+          var li = el("li"); li.appendChild(el("b", null, "Add: ")); li.appendChild(document.createTextNode(x.label + " "));
+          li.appendChild(el("span", "forms", "(open here, missing from the dropdown) "));
+          li.appendChild(linkBtn("Open", function () { openPosition(x.position.id); }));
+          ul.appendChild(li);
+        });
+        t.remove.forEach(function (x) {
+          var li = el("li"); li.appendChild(el("b", null, "Remove: ")); li.appendChild(document.createTextNode(x.label + " "));
+          li.appendChild(el("span", "forms", "(" + statusWord(x.position) + " here) "));
+          li.appendChild(linkBtn("Open", function () { openPosition(x.position.id); }));
+          ul.appendChild(li);
+        });
+        t.unknown.forEach(function (x) {
+          var li = el("li"); li.appendChild(el("b", null, "Check: ")); li.appendChild(document.createTextNode(x.label + " "));
+          li.appendChild(el("span", "forms", "(no position with this name here: remove it from the dropdown, or add the position) "));
+          if (st.staff) li.appendChild(linkBtn("Add position", function () { newPosition({ title: x.label, location: t.location, jotform_option_label: x.label, status: "open" }); }));
+          ul.appendChild(li);
+        });
+        sec.appendChild(ul);
+        var acts = el("div", "drift-acts");
+        acts.appendChild(copyBtn("Copy", function () { return todoText([{ id: f.id, name: f.name, label: f.label, lists: [t] }]); }));
+        var a = el("a", "link", "Edit the form in Jotform"); a.href = "https://www.jotform.com/build/" + encodeURIComponent(f.id); a.target = "_blank"; a.rel = "noopener";
+        acts.appendChild(a);
+        sec.appendChild(acts);
+        box.appendChild(sec);
+      });
     });
-    if (issues.length) box.appendChild(ul);
     var hint = el("p", "hint");
     if (live.error && live.data) {
       // An earlier check worked: keep its answer rather than falling back to the stored copy.
       hint.appendChild(document.createTextNode("Could not check the dropdowns in Jotform again (" + live.error + "). " +
-        (issues.length ? "The list above is from the check at " + RR.fmtDateTime(new Date(live.data.at)) + "." : "The check at " + RR.fmtDateTime(new Date(live.data.at)) + " found nothing to fix.")));
+        (n ? "The list above is from the check at " + RR.fmtDateTime(new Date(live.data.at)) + "." : "The check at " + RR.fmtDateTime(new Date(live.data.at)) + " found nothing to change.")));
     } else if (live.error) {
       var english = st.forms.filter(function (f) { return f.jotform_form_id === ENGLISH_FORM; })[0];
       var stored = english && english.updated_at ? " (last changed " + RR.fmtDate(new Date(english.updated_at)) + ")" : "";
       hint.appendChild(document.createTextNode("Could not check the dropdowns in Jotform (" + live.error + "). " +
-        (issues.length ? "The list above compares with the copy kept in the tracker" + stored + ", which can be out of date." : "")));
+        (n ? "The list above compares with the copy kept in the tracker" + stored + ", which can be out of date." : "")));
     } else {
       var names = formNames(live.data.forms);
-      hint.appendChild(document.createTextNode("Compared with the position dropdowns in Jotform (" + live.data.forms.map(function (f) { return names[f.jotform_form_id]; }).join(" and ") + ", one per location), checked " + RR.fmtDateTime(new Date(live.data.at)) + ". Each form has its own dropdowns: change them in Jotform on every form, or the position's status or label here."));
+      hint.appendChild(document.createTextNode("Open positions compared with the position dropdowns in Jotform (" + live.data.forms.map(function (f) { return names[f.jotform_form_id]; }).join(" and ") + ", one per location), checked " + RR.fmtDateTime(new Date(live.data.at)) + ". Each form has its own dropdowns, so make each change on every form listed. A choice must match the position's form label (or its title) exactly. The tracker never changes Jotform; if a role is wrong here instead, change its status or form label. "));
     }
     hint.appendChild(linkBtn(live.loading ? "Checking…" : "Check again", function () { refreshDropdowns(true); }));
     box.appendChild(hint);
+  }
+  function copyBtn(label, text) {
+    var b = el("button", "btn small", label); b.type = "button";
+    b.addEventListener("click", async function () {
+      var ok = await copyPlain(text());
+      if (ok) { b.textContent = "Copied"; setTimeout(function () { b.textContent = label; }, 1500); }
+      else RR.notice("Could not copy; your browser blocked clipboard access.");
+    });
+    return b;
   }
   // ---------- rexius.com careers page ----------
   // The Edge Function recruiting-careers-sync compares the job pages on rexius.com/blogs/careers

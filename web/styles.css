@@ -226,6 +226,12 @@ th.num, td.num { text-align: right; white-space: nowrap; }
 .drift .link, .drift .hint { color: inherit; }
 .drift .forms { opacity: .85; }
 .drift .hint .link { margin-left: 4px; }
+.drift-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 4px; }
+.drift-head h2 { margin: 0; flex: 1; }
+.drift-list { border-top: 1px solid color-mix(in srgb, currentColor 20%, transparent); padding: 8px 0 6px; }
+.drift-list h3 { margin: 0; font-size: var(--fs-base); }
+.drift-q { font-size: var(--fs-sm); opacity: .85; margin-bottom: 4px; }
+.drift-acts { display: flex; align-items: center; gap: 12px; margin-top: 6px; }
 .sitebox { margin: 20px 0 0; padding: 10px 14px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); }
 .sitebox.warn { border-color: transparent; background: var(--warn-bg); color: var(--warn-ink); }
 .sitebox h2 { margin: 0 0 4px; font-size: var(--fs-base); }
