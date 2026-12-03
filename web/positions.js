@@ -1585,7 +1585,6 @@
     box.innerHTML = "";
     var latest = checks[0] || null;
     var running = latest && isRunning(latest);
-    setFoldMeta(box, latest, running, latest && runOutcome(latest, true));
     // Controls (staff): tracking toggle, cadence, Check now.
     if (st.staff) {
       var row = el("div", "row market-controls");
@@ -1643,25 +1642,35 @@
     } else if (p.market_tracking) {
       box.appendChild(el("div", "hint", "Tracked " + (Number(p.market_interval_days) === 7 ? "weekly" : "monthly") + " while open."));
     }
-    box.appendChild(benefitsEditor(p));
-    if (!latest) { box.appendChild(el("div", "hint", "No market check yet." + (st.staff ? " Use Check now to run one." : ""))); return; }
-    box.appendChild(renderRun(latest, p, true));
-    var earlier = checks.slice(1);
-    if (earlier.length) {
-      var det = el("details", "market-history");
-      det.appendChild(el("summary", null, "Earlier runs (" + earlier.length + (checks.length >= 24 ? "+" : "") + ")"));
-      earlier.forEach(function (c) {
-        var d = el("details", "market-run");
-        var sm = el("summary", null, RR.fmtDateTime(new Date(c.ran_at)) + " · " + runOutcome(c));
-        d.appendChild(sm); d.appendChild(renderRun(c, p, false));
-        det.appendChild(d);
-      });
-      box.appendChild(det);
+    box.appendChild(benefitsEditor(p, drawRuns));
+    var runs = el("div"); box.appendChild(runs);
+    drawRuns();
+    // The runs are drawn on their own: every run is compared with the benefits ticked now, so
+    // ticking one redraws them (keeping open folds open) without rebuilding the tick boxes.
+    function drawRuns() {
+      var wasOpen = Array.prototype.map.call(runs.querySelectorAll("details"), function (d) { return d.open; });
+      runs.innerHTML = "";
+      setFoldMeta(box, latest, running, latest && runOutcome(latest, true, p));
+      if (!latest) { runs.appendChild(el("div", "hint", "No market check yet." + (st.staff ? " Use Check now to run one." : ""))); return; }
+      runs.appendChild(renderRun(latest, p, true));
+      var earlier = checks.slice(1);
+      if (earlier.length) {
+        var det = el("details", "market-history");
+        det.appendChild(el("summary", null, "Earlier runs (" + earlier.length + (checks.length >= 24 ? "+" : "") + ")"));
+        earlier.forEach(function (c) {
+          var d = el("details", "market-run");
+          var sm = el("summary", null, RR.fmtDateTime(new Date(c.ran_at)) + " · " + runOutcome(c, false, p));
+          d.appendChild(sm); d.appendChild(renderRun(c, p, false));
+          det.appendChild(d);
+        });
+        runs.appendChild(det);
+      }
+      runs.querySelectorAll("details").forEach(function (d, i) { if (wasOpen[i]) d.open = true; });
     }
   }
-  // What Rexius offers for this role, for the benefits comparison in the next run. Staff tick
+  // What Rexius offers for this role, for the benefits comparison in every run. Staff tick
   // categories and it saves at once; managers see the list read-only.
-  function benefitsEditor(p) {
+  function benefitsEditor(p, onSaved) {
     var st = RR.state(), MR = RR.marketReport || {}, all = MR.BENEFITS || [];
     var mine = p.benefits || [];
     var det = el("details", "market-benefits");
@@ -1691,27 +1700,32 @@
       });
       det.appendChild(copy);
     }
-    det.appendChild(el("div", "hint", "Tick what Rexius offers for this role. The next market check compares it with the benefits other employers' postings list; until something is ticked, runs only count what others list."));
+    det.appendChild(el("div", "hint", "Tick what Rexius offers for this role. Every market check below, earlier ones too, is compared with what is ticked here; until something is ticked, runs only count what others list."));
     async function save() {
       var keys = boxes.filter(function (cb) { return cb.checked; }).map(function (cb) { return cb.value; });
       var r = await sb.from("positions").update({ benefits: keys, benefits_note: note.value.trim() || null }).eq("id", p.id);
       if (r.error) { RR.notice("Could not save the benefits: " + RR.errText(r.error)); return; }
       p.benefits = keys; p.benefits_note = note.value.trim() || null;
       sum.textContent = "Rexius offers for this role: " + (keys.length ? keys.map(MR.benefitLabel || String).join(", ") : "not filled in");
+      if (onSaved) onSaved();
       await RR.reloadPositions();
     }
     return det;
   }
   // The benefits block of one run: what the postings list, by category, beside Rexius' own.
-  function renderBenefits(c) {
-    var m = RR.marketReport && RR.marketReport.benefitsModel ? RR.marketReport.benefitsModel(c) : null;
+  function benefitGaps(c, p) {
+    var m = RR.marketReport && RR.marketReport.benefitsModel ? RR.marketReport.benefitsModel(c, p) : null;
+    return m ? m.gaps.length : 0;
+  }
+  function renderBenefits(c, p) {
+    var m = RR.marketReport && RR.marketReport.benefitsModel ? RR.marketReport.benefitsModel(c, p) : null;
     if (!m) return null;
     var wrap = el("div", "market-benefits-run");
     wrap.appendChild(el("div", "q", "Benefits others list (" + m.basis + ")"));
     if (m.gaps.length) { var g = el("div", "notice-inline"); g.appendChild(el("span", "tag", "Benefits gap")); g.appendChild(document.createTextNode(m.line)); wrap.appendChild(g); }
     else wrap.appendChild(el("div", "meta", m.line));
     var tbl = el("table", "mini");
-    var thead = el("thead"); var trh = el("tr"); ["Benefit", "Postings", "Rexius"].forEach(function (h) { trh.appendChild(el("th", null, h)); }); thead.appendChild(trh); tbl.appendChild(thead);
+    var thead = el("thead"); var trh = el("tr"); ["Benefit", "Employers", "Rexius"].forEach(function (h) { trh.appendChild(el("th", null, h)); }); thead.appendChild(trh); tbl.appendChild(thead);
     var tbody = el("tbody");
     m.rows.forEach(function (r) {
       var tr = el("tr");
@@ -1721,18 +1735,19 @@
       tbody.appendChild(tr);
     });
     tbl.appendChild(tbody); wrap.appendChild(tbl);
+    wrap.appendChild(el("div", "meta", m.spread));
     if (m.rexius && m.also.length) wrap.appendChild(el("div", "meta", "Rexius also offers: " + m.also.map(RR.marketReport.benefitLabel).join(", ") + "."));
     wrap.appendChild(el("div", "hint", m.caveat + " Bold: listed by at least half of them."));
     return wrap;
   }
   // noFlag: leave out "below market" (the fold's closed line shows it as a tag instead).
-  function runOutcome(c, noFlag) {
+  function runOutcome(c, noFlag, p) {
     if (isRunning(c)) return "running";
     if (c.error) return "failed";
     if (c.summary == null) return "did not finish";
     var n = (c.pay_ranges || []).length, m = (c.postings || []).length;
-    var cmp = c.comparison;
-    return m + " posting" + (m === 1 ? "" : "s") + ", " + n + " with pay" + (cmp && cmp.market_low_median != null ? " · others " + rangeText(cmp.market_low_median, cmp.market_high_median, cmp.unit) : "") + (c.below_market && !noFlag ? " · below market" : "") + (c.benefits && (c.benefits.gaps || []).length ? " · " + c.benefits.gaps.length + " benefit gap" + (c.benefits.gaps.length === 1 ? "" : "s") : "");
+    var cmp = c.comparison, gaps = benefitGaps(c, p);
+    return m + " posting" + (m === 1 ? "" : "s") + ", " + n + " with pay" + (cmp && cmp.market_low_median != null ? " · others " + rangeText(cmp.market_low_median, cmp.market_high_median, cmp.unit) : "") + (c.below_market && !noFlag ? " · below market" : "") + (gaps ? " · " + gaps + " benefit gap" + (gaps === 1 ? "" : "s") : "");
   }
   function renderRun(c, p, isLatest) {
     var st = RR.state();
@@ -1768,7 +1783,7 @@
       });
       tbl.appendChild(tbody); wrap.appendChild(tbl);
     }
-    var ben = renderBenefits(c); if (ben) wrap.appendChild(ben);
+    var ben = renderBenefits(c, p); if (ben) wrap.appendChild(ben);
     var po = c.postings || [];
     if (po.length) {
       wrap.appendChild(el("div", "q", "Who else is hiring (" + po.length + " found)"));
