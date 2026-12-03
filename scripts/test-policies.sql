@@ -1481,3 +1481,56 @@ select pg_temp.check('postings: a web address is accepted, anything else refused
   (select count(*) from recruiting.postings where url = 'https://example.com/jobs/1') = 1
   and (select count(*) from recruiting.postings where url like 'javascript:%') = 0);
 rollback;
+
+-- ----- Document versions and retiring (migration 20261127000100) ----------------------------
+begin;
+select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
+insert into recruiting.documents (id, title, kind, body, storage_path, min_role, version) values
+  ('cccccccc-0000-0000-0000-000000000001', 'Crew guide', 'interview_guide', 'First text', null, 'manager', 7),
+  ('cccccccc-0000-0000-0000-000000000002', 'HR form', 'application_form', null, 'documents/cccccccc-0000-0000-0000-000000000002/a/form.pdf', 'hr', 1);
+select pg_temp.check('versions: a new document starts at version 1 whatever is sent',
+  (select version from recruiting.documents where id = 'cccccccc-0000-0000-0000-000000000001') = 1);
+update recruiting.documents set title = 'Crew interview guide', min_role = 'manager' where id = 'cccccccc-0000-0000-0000-000000000001';
+select pg_temp.check('versions: a title-only change keeps the version and adds no history',
+  (select version from recruiting.documents where id = 'cccccccc-0000-0000-0000-000000000001') = 1
+  and (select count(*) from recruiting.document_versions where document_id = 'cccccccc-0000-0000-0000-000000000001') = 0);
+update recruiting.documents set body = 'Second text', version = 99 where id = 'cccccccc-0000-0000-0000-000000000001';
+update recruiting.documents set body = 'Third text' where id = 'cccccccc-0000-0000-0000-000000000001';
+select pg_temp.check('versions: each content change keeps the old text and counts up',
+  (select version from recruiting.documents where id = 'cccccccc-0000-0000-0000-000000000001') = 3
+  and (select string_agg(version || ':' || body, ',' order by version) from recruiting.document_versions where document_id = 'cccccccc-0000-0000-0000-000000000001') = '1:First text,2:Second text'
+  and (select bool_and(replaced_by = '22222222-2222-2222-2222-222222222222') from recruiting.document_versions where document_id = 'cccccccc-0000-0000-0000-000000000001'));
+-- The form's file is replaced: the old path stays readable through its version row.
+reset role;
+insert into storage.objects (bucket_id, name, metadata) values
+  ('recruiting-files', 'documents/cccccccc-0000-0000-0000-000000000002/a/form.pdf', '{"size":1}'),
+  ('recruiting-files', 'documents/cccccccc-0000-0000-0000-000000000002/b/form.pdf', '{"size":1}');
+select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
+update recruiting.documents set storage_path = 'documents/cccccccc-0000-0000-0000-000000000002/b/form.pdf' where id = 'cccccccc-0000-0000-0000-000000000002';
+select pg_temp.check('versions: hr reads both the current and the earlier file',
+  (select count(*) from storage.objects where name like 'documents/cccccccc-0000-0000-0000-000000000002/%') = 2);
+savepoint sp;
+do $$ begin
+  insert into recruiting.document_versions (document_id, version, title, body, in_use_from)
+    values ('cccccccc-0000-0000-0000-000000000001', 50, 'x', 'x', now());
+  raise notice 'UNEXPECTED: hr wrote a document version directly';
+exception when insufficient_privilege then raise notice 'expected: %', sqlerrm;
+end $$;
+rollback to sp;
+update recruiting.documents set retired_at = now(), retired_by = '22222222-2222-2222-2222-222222222222' where id = 'cccccccc-0000-0000-0000-000000000001';
+select pg_temp.check('retire: retiring keeps the version and the history',
+  (select version from recruiting.documents where id = 'cccccccc-0000-0000-0000-000000000001') = 3
+  and (select count(*) from recruiting.document_versions where document_id = 'cccccccc-0000-0000-0000-000000000001') = 2);
+select pg_temp.as_user('33333333-3333-3333-3333-333333333333');
+select pg_temp.check('versions: manager reads the history of a manager-level document only',
+  (select count(*) from recruiting.document_versions where document_id = 'cccccccc-0000-0000-0000-000000000001') = 2
+  and (select count(*) from recruiting.document_versions where document_id = 'cccccccc-0000-0000-0000-000000000002') = 0);
+select pg_temp.check('versions: manager cannot read an hr document''s earlier file',
+  (select count(*) from storage.objects where name like 'documents/cccccccc-0000-0000-0000-000000000002/%') = 0);
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+select pg_temp.check('versions: no profile reads no history', (select count(*) from recruiting.document_versions) = 0);
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+delete from recruiting.documents where id = 'cccccccc-0000-0000-0000-000000000001';
+select pg_temp.check('versions: deleting a document deletes its history',
+  (select count(*) from recruiting.document_versions where document_id = 'cccccccc-0000-0000-0000-000000000001') = 0);
+rollback;

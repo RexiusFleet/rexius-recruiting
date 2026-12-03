@@ -2,7 +2,14 @@
  * recruiting.documents. A document is either an uploaded file in bucket recruiting-files under
  * documents/<id>/<file name> (shown in the tracker's file viewer, file-viewer.js) or inline text (body).
  * RLS shows each user the documents their role allows (min_role); admin and hr add, edit,
- * replace and delete. The Storage policies for the documents/ prefix mirror that.
+ * replace, retire and delete. The Storage policies for the documents/ prefix mirror that.
+ *
+ * Versions (2026-12-03, migration 20261127000100): a trigger keeps the old file or text in
+ * recruiting.document_versions whenever the content changes and sets `version`, so this page
+ * never removes an old file on replace and never sends a version number. New uploads go to
+ * documents/<id>/<random>/<file name> so a same-named file never collides with an earlier one.
+ * Retiring hides a document from the list, the job description picker and the contact-log
+ * templates and keeps its history; "Delete for good" is offered only on a retired document.
  */
 (function () {
   "use strict";
@@ -11,11 +18,11 @@
 
   var KIND_LABEL = { description: "Job description", interview_guide: "Interview guide", application_form: "Application form", template: "Template", other: "Other" };
   var ROLE_LABEL = { manager: "Everyone (managers too)", hr: "HR and admins", admin: "Admins only" };
-  var COLS = "id, title, kind, position_id, storage_path, body, version, min_role, created_by, created_at, updated_at";
+  var COLS = "id, title, kind, position_id, storage_path, body, version, min_role, created_by, created_at, updated_at, retired_at, retired_by";
   var MAX_BYTES = 25 * 1024 * 1024;
 
   var docs = [], loaded = false, openId = null;
-  var filters = { q: "", kind: "" };
+  var filters = { q: "", kind: "", retired: false };
 
   RR.registerPage("documents", {
     show: show,
@@ -38,9 +45,11 @@
   }
   function byId(id) { return docs.filter(function (d) { return d.id === id; })[0] || null; }
   function metaLine() {
-    var n = {}; docs.forEach(function (d) { n[d.kind] = (n[d.kind] || 0) + 1; });
+    var live = docs.filter(function (d) { return !d.retired_at; }), retired = docs.length - live.length;
+    var n = {}; live.forEach(function (d) { n[d.kind] = (n[d.kind] || 0) + 1; });
     var parts = Object.keys(KIND_LABEL).filter(function (k) { return n[k]; }).map(function (k) { return n[k] + " " + KIND_LABEL[k].toLowerCase() + (n[k] === 1 ? "" : "s"); });
-    return docs.length ? docs.length + " documents (" + parts.join(", ") + ")" : "No documents yet.";
+    var line = live.length ? live.length + " documents (" + parts.join(", ") + ")" : "No documents yet.";
+    return line + (retired ? " · " + retired + " retired" : "");
   }
   function positionName(id) { var p = RR.state().positionById[id]; return p ? p.title + " · " + p.location : ""; }
   function isFile(d) { return !!d.storage_path; }
@@ -50,6 +59,7 @@
     RR.setHeader("Documents", metaLine());
     var q = filters.q.trim().toLowerCase();
     var rows = docs.filter(function (d) {
+      if (!filters.retired && d.retired_at) return false;
       if (filters.kind && d.kind !== filters.kind) return false;
       if (q && [d.title, positionName(d.position_id), KIND_LABEL[d.kind]].join(" ").toLowerCase().indexOf(q) < 0) return false;
       return true;
@@ -59,8 +69,8 @@
     $("docEmpty").hidden = !!rows.length;
     $("docEmpty").textContent = docs.length ? "No documents match." : (RR.state().staff ? "No documents yet. Add a job description, an interview guide or a message template." : "No documents have been shared with your role yet.");
     rows.forEach(function (d) {
-      var tr = el("tr", d.id === openId ? "selected" : ""); tr.dataset.id = d.id;
-      tr.appendChild(el("td", "name", d.title));
+      var tr = el("tr", (d.id === openId ? "selected" : "") + (d.retired_at ? " retired" : "")); tr.dataset.id = d.id;
+      var tdName = el("td", "name", d.title); if (d.retired_at) tdName.appendChild(el("span", "tag", "Retired")); tr.appendChild(tdName);
       tr.appendChild(el("td", null, KIND_LABEL[d.kind] || d.kind));
       tr.appendChild(el("td", "col-pos", positionName(d.position_id) || "—"));
       tr.appendChild(el("td", "col-role", ROLE_LABEL[d.min_role] || d.min_role));
@@ -81,7 +91,7 @@
   function viewFile(d) {
     if (!RR.fileViewer) return openFile(d);
     var name = RR.fileName(d.storage_path);
-    RR.fileViewer.open({ title: d.title, fileName: name, load: async function () {
+    RR.fileViewer.open({ title: d.title + (d.versionLabel ? " (" + d.versionLabel + ")" : ""), fileName: name, load: async function () {
       var res = await sb.storage.from(RR.BUCKET).download(d.storage_path);
       if (res.error || !res.data) throw (res.error || new Error("nothing came back"));
       return res.data;
@@ -107,12 +117,16 @@
     openId = id;
     history.replaceState(null, "", "#/documents/" + id);
     document.querySelectorAll("#docRows tr").forEach(function (tr) { tr.classList.toggle("selected", tr.dataset.id === id); });
-    RR.showDrawer(d.title, (KIND_LABEL[d.kind] || d.kind) + " · version " + d.version + " · updated " + RR.fmtDate(new Date(d.updated_at)), function (body) {
+    RR.showDrawer(d.title, (KIND_LABEL[d.kind] || d.kind) + " · version " + d.version + " · updated " + RR.fmtDate(new Date(d.updated_at)) + (d.retired_at ? " · retired" : ""), function (body) {
+      if (d.retired_at) body.appendChild(retiredBox(d));
       var sec = RR.section(body, "Content");
       var links = el("div", "links");
       if (isFile(d)) { var b = el("button", "link", "📄 View " + RR.fileName(d.storage_path)); b.type = "button"; b.addEventListener("click", function () { viewFile(d); }); links.appendChild(b); links.appendChild(el("div", "hint", "Opens here in the tracker, with a Download button.")); }
       sec.appendChild(links);
       if (d.body) { var pre = el("div", "doc-body", d.body); sec.appendChild(pre); if (navigator.clipboard) { var cp = el("button", "btn small", "Copy text"); cp.type = "button"; cp.addEventListener("click", function () { navigator.clipboard.writeText(d.body).then(function () { cp.textContent = "Copied"; setTimeout(function () { cp.textContent = "Copy text"; }, 1500); }); }); sec.appendChild(cp); } }
+      sec = RR.section(body, "History");
+      sec.appendChild(el("div", "hint", "Loading…"));
+      loadHistory(sec, d);
       sec = RR.section(body, st.staff ? "Edit" : "About");
       if (st.staff) sec.appendChild(docForm(d));
       else {
@@ -121,6 +135,100 @@
         sec.appendChild(dl);
       }
     });
+  }
+
+  // ---------- History ----------
+  // The current version and every earlier one from document_versions, newest first. An earlier
+  // file opens in the viewer; earlier text unfolds. Staff can make an earlier version current
+  // again, which is an ordinary content change: the trigger keeps today's version too.
+  async function loadHistory(sec, d) {
+    var r = await sb.from("document_versions").select("id, version, title, storage_path, body, in_use_from, replaced_at, replaced_by").eq("document_id", d.id).order("version", { ascending: false });
+    if (openId !== d.id) return;
+    sec.querySelectorAll(".hint, .log").forEach(function (n) { n.remove(); });
+    if (r.error) { sec.appendChild(el("div", "hint", "Could not load the history: " + RR.errText(r.error))); return; }
+    var rows = r.data || [], st = RR.state(), names = st.profileNames || {};
+    var since = rows.length ? new Date(rows[0].replaced_at) : new Date(d.created_at);
+    var ul = el("ul", "log doc-history");
+    var cur = el("li");
+    cur.appendChild(el("div", "when", "Version " + d.version + " · current · since " + RR.fmtDate(since)));
+    cur.appendChild(el("div", null, isFile(d) ? "File: " + RR.fileName(d.storage_path) : "Typed text"));
+    ul.appendChild(cur);
+    rows.forEach(function (v) {
+      var li = el("li");
+      var who = v.replaced_by ? (names[v.replaced_by] || "a removed user") : "";
+      li.appendChild(el("div", "when", "Version " + v.version + " · " + RR.fmtDate(new Date(v.in_use_from)) + " to " + RR.fmtDate(new Date(v.replaced_at)) + (who ? " · replaced by " + who : "")));
+      if (v.title !== d.title) li.appendChild(el("div", "hint", "Titled “" + v.title + "” then."));
+      var acts = el("div", "row");
+      if (v.storage_path) {
+        var b = el("button", "link", "📄 " + RR.fileName(v.storage_path)); b.type = "button";
+        b.addEventListener("click", function () { viewFile({ title: d.title, storage_path: v.storage_path, versionLabel: "version " + v.version }); });
+        acts.appendChild(b);
+      } else {
+        var det = el("details"); det.appendChild(el("summary", null, "Show the text"));
+        det.appendChild(el("div", "doc-body", v.body || "")); li.appendChild(det);
+      }
+      if (st.staff && !d.retired_at) {
+        var mk = el("button", "link", "Make this the current version"); mk.type = "button";
+        mk.addEventListener("click", function () { restoreVersion(d, v); });
+        acts.appendChild(mk);
+      }
+      if (acts.childNodes.length) li.appendChild(acts);
+      ul.appendChild(li);
+    });
+    sec.appendChild(ul);
+    if (!rows.length) sec.appendChild(el("div", "hint", "No earlier versions. Each time the file or text is replaced, the old one is kept here."));
+  }
+  async function restoreVersion(d, v) {
+    if (!confirm("Make version " + v.version + " the current version of “" + d.title + "”? Today's version " + d.version + " stays in the history.")) return;
+    var r = await sb.from("documents").update({ storage_path: v.storage_path, body: v.body }).eq("id", d.id).select(COLS).single();
+    if (r.error) { RR.notice("Could not restore that version: " + RR.errText(r.error)); return; }
+    replaceDoc(r.data); render(); openDocument(d.id);
+  }
+  function replaceDoc(row) { var i = docs.findIndex(function (x) { return x.id === row.id; }); if (i >= 0) docs[i] = row; else docs.push(row); }
+
+  // ---------- Retire, restore, delete for good ----------
+  function retiredBox(d) {
+    var st = RR.state(), names = st.profileNames || {};
+    var box = el("div", "sitebox warn");
+    box.appendChild(el("p", null, "Retired " + RR.fmtDate(new Date(d.retired_at)) + (d.retired_by && names[d.retired_by] ? " by " + names[d.retired_by] : "") + ". It is hidden from the library, the job description picker and the contact-log templates. Its history is kept."));
+    if (st.staff) {
+      var row = el("div", "row");
+      var back = el("button", "btn small", "Restore"); back.type = "button";
+      back.addEventListener("click", async function () {
+        var r = await sb.from("documents").update({ retired_at: null, retired_by: null }).eq("id", d.id).select(COLS).single();
+        if (r.error) { RR.notice("Could not restore: " + RR.errText(r.error)); return; }
+        replaceDoc(r.data); render(); openDocument(d.id);
+      });
+      var del = el("button", "link", "Delete for good"); del.type = "button";
+      del.addEventListener("click", function () { deleteForGood(d); });
+      row.appendChild(back); row.appendChild(del); box.appendChild(row);
+    }
+    return box;
+  }
+  async function retire(d) {
+    if (!confirm("Retire “" + d.title + "”? It leaves the library list, the job description picker and the contact-log templates. Its history is kept and you can restore it.")) return;
+    var r = await sb.from("documents").update({ retired_at: new Date().toISOString(), retired_by: RR.state().session.user.id }).eq("id", d.id).select(COLS).single();
+    if (r.error) { RR.notice("Could not retire: " + RR.errText(r.error)); return; }
+    replaceDoc(r.data); RR.closeDrawer(); render();
+  }
+  // Files first, while the rows still point at them (Storage only lets a user remove an object
+  // they can read, and the read rule needs a documents or document_versions row), then the row;
+  // its versions go with it.
+  async function deleteForGood(d) {
+    var v = await sb.from("document_versions").select("storage_path").eq("document_id", d.id);
+    if (v.error) { RR.notice("Could not read the history: " + RR.errText(v.error)); return; }
+    var paths = (v.data || []).map(function (x) { return x.storage_path; }).concat([d.storage_path]).filter(Boolean);
+    paths = paths.filter(function (p, i) { return paths.indexOf(p) === i; });
+    var n = (v.data || []).length + 1;
+    if (!confirm("Delete “" + d.title + "” for good, with all " + n + " version" + (n === 1 ? "" : "s") + (paths.length ? " and " + paths.length + " file" + (paths.length === 1 ? "" : "s") : "") + "? This cannot be undone.")) return;
+    if (paths.length) {
+      var rs = await sb.storage.from(RR.BUCKET).remove(paths);
+      if (rs.error) { RR.notice("Could not remove the files, so nothing was deleted: " + RR.errText(rs.error)); return; }
+    }
+    var r = await sb.from("documents").delete().eq("id", d.id);
+    if (r.error) { RR.notice("The files are removed but the document could not be deleted: " + RR.errText(r.error)); return; }
+    docs = docs.filter(function (x) { return x.id !== d.id; });
+    RR.closeDrawer(); render();
   }
 
   function docForm(d) {
@@ -147,7 +255,7 @@
     var descHint = el("div", "hint warn");
     form.appendChild(descHint);
     var lf = el("label", null, wasFile ? "Replace the file (optional)" : "File"); var file = el("input"); file.type = "file"; lf.appendChild(file);
-    if (wasFile) lf.appendChild(el("div", "hint", "Current: " + RR.fileName(d.storage_path) + ". Uploading a new file bumps the version and removes the old one."));
+    if (wasFile) lf.appendChild(el("div", "hint", "Current: " + RR.fileName(d.storage_path) + ". A new file becomes version " + (d.version + 1) + "; the current one stays in the history."));
     form.appendChild(lf);
     var lb = el("label", null, "Text"); var bodyTa = el("textarea"); bodyTa.value = d.body || ""; bodyTa.style.minHeight = "160px"; lb.appendChild(bodyTa);
     var textHint = el("div", "hint"); lb.appendChild(textHint);
@@ -156,7 +264,7 @@
       mode = modeSel.value; lf.hidden = mode !== "file"; lb.hidden = mode !== "text";
       var isDesc = kind.value === "description";
       bodyTa.placeholder = isDesc ? "Paste the job description: duties, requirements, licences, schedule, pay…" : "Hi {first_name}, thanks for applying for {position} at Rexius…";
-      textHint.textContent = wasFile && mode === "text" ? "Saving removes the current file (" + RR.fileName(d.storage_path) + "). Download it first if you want to keep it."
+      textHint.textContent = wasFile && mode === "text" ? "The typed text becomes version " + (d.version + 1) + "; the current file (" + RR.fileName(d.storage_path) + ") stays in the history."
         : kind.value === "template" ? "Use it from an application’s contact log (Log a contact → Start from a template). These fill in there: {first_name}, {name}, {position}, {location}, {my_name}."
         : "";
       textHint.hidden = !textHint.textContent;
@@ -175,15 +283,9 @@
     var save = el("button", "btn small primary", isNew ? "Add document" : "Save"); save.type = "submit"; btns.appendChild(save);
     var status = el("span", "saving"); btns.appendChild(status);
     if (!isNew) {
-      var del = el("button", "link", "Delete document"); del.type = "button";
-      del.addEventListener("click", async function () {
-        if (!confirm("Delete “" + d.title + "”" + (isFile(d) ? " and its file" : "") + "?")) return;
-        var r = await sb.from("documents").delete().eq("id", d.id);
-        if (r.error) { RR.notice("Could not delete: " + RR.errText(r.error)); return; }
-        if (isFile(d)) { var rs = await sb.storage.from(RR.BUCKET).remove([d.storage_path]); if (rs.error) RR.notice("The document is gone but its file could not be removed: " + RR.errText(rs.error)); }
-        docs = docs.filter(function (x) { return x.id !== d.id; });
-        RR.closeDrawer(); render();
-      });
+      // Retire, not delete: the history stays. Delete for good is offered on a retired document.
+      var del = el("button", "link", d.retired_at ? "Delete for good" : "Retire document"); del.type = "button";
+      del.addEventListener("click", function () { if (d.retired_at) deleteForGood(d); else retire(d); });
       btns.appendChild(del);
     }
     form.appendChild(btns);
@@ -191,7 +293,7 @@
       e.preventDefault();
       var f = file.files && file.files[0];
       if (mode === "file" && !wasFile && !f) { status.textContent = "Choose a file."; return; }
-      if (mode === "text" && wasFile && !confirm("Replace the file " + RR.fileName(d.storage_path) + " with the typed text? The file is removed.")) return;
+      if (mode === "text" && wasFile && !confirm("Replace the file " + RR.fileName(d.storage_path) + " with the typed text? The file stays in the history.")) return;
       if (mode === "text" && !bodyTa.value.trim()) { status.textContent = "Type the text."; return; }
       if (f && f.size > MAX_BYTES) { status.textContent = "The file is over 25 MB."; return; }
       save.disabled = true; status.textContent = f ? "Uploading…" : "Saving…";
@@ -199,14 +301,12 @@
       var payload = { title: title.value.trim(), kind: kind.value, min_role: role.value, position_id: pos.value || null };
       var newPath = null;
       if (f) {
-        newPath = "documents/" + id + "/" + safeName(f.name);
+        newPath = "documents/" + id + "/" + newId().slice(0, 8) + "/" + safeName(f.name);
         var up = await sb.storage.from(RR.BUCKET).upload(newPath, f, { upsert: false, contentType: f.type || "application/octet-stream" });
         if (up.error) { save.disabled = false; status.textContent = ""; RR.notice("Upload failed: " + RR.errText(up.error)); return; }
         payload.storage_path = newPath; payload.body = null;
-        if (!isNew) payload.version = (d.version || 1) + 1;
       } else if (mode === "text") {
         payload.body = bodyTa.value; payload.storage_path = null;
-        if (!isNew && d.body !== payload.body) payload.version = (d.version || 1) + 1;
       }
       var r = isNew
         ? await sb.from("documents").insert(Object.assign({ id: id, created_by: st.session.user.id }, payload)).select(COLS).single()
@@ -215,11 +315,8 @@
         if (newPath) await sb.storage.from(RR.BUCKET).remove([newPath]);
         save.disabled = false; status.textContent = ""; RR.notice("Could not save the document: " + RR.errText(r.error)); return;
       }
-      if (!isNew && d.storage_path && d.storage_path !== r.data.storage_path) {
-        var rm = await sb.storage.from(RR.BUCKET).remove([d.storage_path]);
-        if (rm.error) RR.notice("Saved, but the old file could not be removed: " + RR.errText(rm.error));
-      }
-      if (isNew) docs.push(r.data); else { var i = docs.findIndex(function (x) { return x.id === d.id; }); if (i >= 0) docs[i] = r.data; }
+      // The old file is not removed: the trigger keeps it as an earlier version.
+      replaceDoc(r.data);
       save.disabled = false; status.textContent = "Saved";
       render(); openDocument(r.data.id);
     });
@@ -237,5 +334,6 @@
   // ---------- Wiring ----------
   $("docQ").addEventListener("input", function () { filters.q = this.value; render(); });
   $("docKind").addEventListener("change", function () { filters.kind = this.value; render(); });
+  $("docRetired").addEventListener("change", function () { filters.retired = this.checked; render(); });
   $("docAddBtn").addEventListener("click", newDocument);
 })();

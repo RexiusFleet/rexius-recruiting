@@ -71,7 +71,7 @@
 
   // The document list is read again each time the page is shown, so a description added or
   // changed on the Documents page shows here (and in the description warning) without a reload.
-  function docsQuery() { return sb.from("documents").select("id, title, kind, position_id, min_role, storage_path").order("title"); }
+  function docsQuery() { return sb.from("documents").select("id, title, kind, position_id, min_role, storage_path, retired_at").order("title"); }
   async function loadDocs() { var r = await docsQuery(); if (!r.error) docs = r.data || []; }
 
   // ---------- Derived data ----------
@@ -936,7 +936,8 @@
     form.appendChild(field("Label in the form's dropdown", "jotform_option_label", "text", { placeholder: "Exact option text on the English form (blank: use the title)" }));
     var ld = el("label", null, "Job description (document library)"); var ds = el("select");
     var od = el("option", null, "—"); od.value = ""; ds.appendChild(od);
-    docs.filter(function (d) { return d.kind === "description" || d.id === p.description_doc_id; }).forEach(function (d) { var o = el("option", null, d.title); o.value = d.id; if (d.id === p.description_doc_id) o.selected = true; ds.appendChild(o); });
+    // Retired documents are left out unless one is still linked, which then says so.
+    docs.filter(function (d) { return (d.kind === "description" && !d.retired_at) || d.id === p.description_doc_id; }).forEach(function (d) { var o = el("option", null, d.title + (d.retired_at ? " (retired)" : "")); o.value = d.id; if (d.id === p.description_doc_id) o.selected = true; ds.appendChild(o); });
     ld.appendChild(ds); f.description_doc_id = ds;
     var descNote = el("div", "hint warn"); ld.appendChild(descNote);
     function syncDescNote() { var t = isNew ? "" : descriptionGap(p, ds.value || null); descNote.textContent = t; descNote.hidden = !t; }
