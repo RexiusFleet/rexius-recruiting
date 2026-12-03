@@ -1534,3 +1534,19 @@ delete from recruiting.documents where id = 'cccccccc-0000-0000-0000-00000000000
 select pg_temp.check('versions: deleting a document deletes its history',
   (select count(*) from recruiting.document_versions where document_id = 'cccccccc-0000-0000-0000-000000000001') = 0);
 rollback;
+
+-- ----- Document language (migration 20261128000100) -----------------------------------------
+begin;
+select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
+insert into recruiting.documents (id, title, kind, body, min_role) values
+  ('dddddddd-0000-0000-0000-000000000001', 'Invite', 'template', 'Hola {first_name}', 'manager');
+select pg_temp.check('language: a new document is English by default',
+  (select language from recruiting.documents where id = 'dddddddd-0000-0000-0000-000000000001') = 'en');
+update recruiting.documents set language = 'es' where id = 'dddddddd-0000-0000-0000-000000000001';
+select pg_temp.check('language: hr can tag a document Spanish, and it adds no version',
+  (select language = 'es' and version = 1 from recruiting.documents where id = 'dddddddd-0000-0000-0000-000000000001'));
+select pg_temp.as_user('33333333-3333-3333-3333-333333333333');
+update recruiting.documents set language = 'both' where id = 'dddddddd-0000-0000-0000-000000000001';
+select pg_temp.check('language: manager reads the tag but cannot change it',
+  (select language from recruiting.documents where id = 'dddddddd-0000-0000-0000-000000000001') = 'es');
+rollback;

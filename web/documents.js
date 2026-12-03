@@ -17,12 +17,15 @@
   var sb = RR.sb, $ = RR.$, el = RR.el;
 
   var KIND_LABEL = { description: "Job description", interview_guide: "Interview guide", application_form: "Application form", template: "Template", other: "Other" };
+  // documents.language (migration 20261128000100). LANG_TAG is the short label on the list.
+  var LANG_LABEL = { en: "English", es: "Spanish", both: "English and Spanish" };
+  var LANG_TAG = { es: "Español", both: "EN + ES" };
   var ROLE_LABEL = { manager: "Everyone (managers too)", hr: "HR and admins", admin: "Admins only" };
-  var COLS = "id, title, kind, position_id, storage_path, body, version, min_role, created_by, created_at, updated_at, retired_at, retired_by";
+  var COLS = "id, title, kind, position_id, storage_path, body, version, min_role, created_by, created_at, updated_at, retired_at, retired_by, language";
   var MAX_BYTES = 25 * 1024 * 1024;
 
   var docs = [], loaded = false, openId = null;
-  var filters = { q: "", kind: "", retired: false };
+  var filters = { q: "", kind: "", lang: "", retired: false };
 
   RR.registerPage("documents", {
     show: show,
@@ -61,7 +64,9 @@
     var rows = docs.filter(function (d) {
       if (!filters.retired && d.retired_at) return false;
       if (filters.kind && d.kind !== filters.kind) return false;
-      if (q && [d.title, positionName(d.position_id), KIND_LABEL[d.kind]].join(" ").toLowerCase().indexOf(q) < 0) return false;
+      // "Spanish" also lists bilingual documents, and so does "English".
+      if (filters.lang && d.language !== filters.lang && !(d.language === "both" && filters.lang !== "both")) return false;
+      if (q && [d.title, positionName(d.position_id), KIND_LABEL[d.kind], LANG_LABEL[d.language]].join(" ").toLowerCase().indexOf(q) < 0) return false;
       return true;
     });
     var tbody = $("docRows"); tbody.innerHTML = "";
@@ -70,7 +75,7 @@
     $("docEmpty").textContent = docs.length ? "No documents match." : (RR.state().staff ? "No documents yet. Add a job description, an interview guide or a message template." : "No documents have been shared with your role yet.");
     rows.forEach(function (d) {
       var tr = el("tr", (d.id === openId ? "selected" : "") + (d.retired_at ? " retired" : "")); tr.dataset.id = d.id;
-      var tdName = el("td", "name", d.title); if (d.retired_at) tdName.appendChild(el("span", "tag", "Retired")); tr.appendChild(tdName);
+      var tdName = el("td", "name", d.title); if (LANG_TAG[d.language]) tdName.appendChild(el("span", "tag", LANG_TAG[d.language])); if (d.retired_at) tdName.appendChild(el("span", "tag", "Retired")); tr.appendChild(tdName);
       tr.appendChild(el("td", null, KIND_LABEL[d.kind] || d.kind));
       tr.appendChild(el("td", "col-pos", positionName(d.position_id) || "—"));
       tr.appendChild(el("td", "col-role", ROLE_LABEL[d.min_role] || d.min_role));
@@ -131,7 +136,7 @@
       if (st.staff) sec.appendChild(docForm(d));
       else {
         var dl = el("dl", "kv");
-        RR.kv(dl, "Position", positionName(d.position_id)); RR.kv(dl, "Visible to", ROLE_LABEL[d.min_role]); RR.kv(dl, "Added", RR.fmtDate(new Date(d.created_at)));
+        RR.kv(dl, "Position", positionName(d.position_id)); RR.kv(dl, "Language", LANG_LABEL[d.language]); RR.kv(dl, "Visible to", ROLE_LABEL[d.min_role]); RR.kv(dl, "Added", RR.fmtDate(new Date(d.created_at)));
         sec.appendChild(dl);
       }
     });
@@ -232,7 +237,7 @@
   }
 
   function docForm(d) {
-    var isNew = !d; d = d || { kind: "description", min_role: "hr", version: 1 };
+    var isNew = !d; d = d || { kind: "description", min_role: "hr", version: 1, language: "en" };
     var st = RR.state();
     var form = el("form", "review");
     var lt = el("label", null, "Title"); var title = el("input"); title.type = "text"; title.required = true; title.value = d.title || ""; lt.appendChild(title); form.appendChild(lt);
@@ -240,6 +245,7 @@
     var lk = el("label", null, "Kind"); var kind = el("select"); Object.keys(KIND_LABEL).forEach(function (k) { var o = el("option", null, KIND_LABEL[k]); o.value = k; if (d.kind === k) o.selected = true; kind.appendChild(o); }); lk.appendChild(kind); r1.appendChild(lk);
     var lr = el("label", null, "Visible to"); var role = el("select"); Object.keys(ROLE_LABEL).forEach(function (k) { var o = el("option", null, ROLE_LABEL[k]); o.value = k; if (d.min_role === k) o.selected = true; role.appendChild(o); }); lr.appendChild(role); r1.appendChild(lr);
     form.appendChild(r1);
+    var lg = el("label", null, "Language"); var lang = el("select"); Object.keys(LANG_LABEL).forEach(function (k) { var o = el("option", null, LANG_LABEL[k]); o.value = k; if ((d.language || "en") === k) o.selected = true; lang.appendChild(o); }); lg.appendChild(lang); form.appendChild(lg);
     var lp = el("label", null, "Position (optional)"); var pos = RR.positionSelect(d.position_id || null, true); lp.appendChild(pos); form.appendChild(lp);
     // Content: a file, or typed text. Either kind of document can switch: a file can be replaced
     // by a new upload or by typed text (the file is then removed), and text by a file.
@@ -298,7 +304,7 @@
       if (f && f.size > MAX_BYTES) { status.textContent = "The file is over 25 MB."; return; }
       save.disabled = true; status.textContent = f ? "Uploading…" : "Saving…";
       var id = isNew ? newId() : d.id;
-      var payload = { title: title.value.trim(), kind: kind.value, min_role: role.value, position_id: pos.value || null };
+      var payload = { title: title.value.trim(), kind: kind.value, language: lang.value, min_role: role.value, position_id: pos.value || null };
       var newPath = null;
       if (f) {
         newPath = "documents/" + id + "/" + newId().slice(0, 8) + "/" + safeName(f.name);
@@ -334,6 +340,7 @@
   // ---------- Wiring ----------
   $("docQ").addEventListener("input", function () { filters.q = this.value; render(); });
   $("docKind").addEventListener("change", function () { filters.kind = this.value; render(); });
+  $("docLang").addEventListener("change", function () { filters.lang = this.value; render(); });
   $("docRetired").addEventListener("change", function () { filters.retired = this.checked; render(); });
   $("docAddBtn").addEventListener("click", newDocument);
 })();

@@ -13,6 +13,10 @@
  * Translate to Spanish sends the template's text BEFORE the placeholders are filled, so the
  * applicant's name never reaches Claude (CLAUDE.md section 5); the placeholders are filled in the
  * browser afterwards. If the translation lost or changed a placeholder, the message says so.
+ *
+ * A template tagged Spanish or English-and-Spanish (documents.language) is labelled so in the
+ * list and offers no Translate button; for an applicant from the Spanish form those are listed
+ * first.
  */
 (function () {
   "use strict";
@@ -23,7 +27,7 @@
   var PH = /\{([a-z_]+)\}/gi;
 
   async function loadTemplates() {
-    var r = await sb.from("documents").select("id, title, body").eq("kind", "template").not("body", "is", null).is("retired_at", null).order("title");
+    var r = await sb.from("documents").select("id, title, body, language").eq("kind", "template").not("body", "is", null).is("retired_at", null).order("title");
     if (r.error) return { error: r.error, rows: [] };
     return { rows: (r.data || []).filter(function (d) { return d.body && d.body.trim(); }) };
   }
@@ -69,6 +73,8 @@
     form.insertBefore(box, form.firstChild);
 
     var templates = [], current = null, spanish = null, autoSummary = "";
+    var LANG_NOTE = { es: " (Spanish)", both: " (English and Spanish)" };
+    function isSpanish(t) { return t && (t.language === "es" || t.language === "both"); }
     var vals = values(a, opts.myName);
 
     function show() {
@@ -78,11 +84,12 @@
       left.textContent = todo.length ? "Still to fill in: " + todo.join(", ") + ". Edit the message before you copy it." : "";
       left.hidden = !todo.length;
       tr.textContent = spanish != null ? "Back to English" : "Translate to Spanish";
+      tr.hidden = isSpanish(current);
       setSummary();
     }
     function setSummary() {
       var s = opts.summary;
-      var next = current ? "Sent “" + current.title + "”" + (spanish != null ? " (in Spanish)" : "") : "";
+      var next = current ? "Sent “" + current.title + "”" + (spanish != null || (current && current.language === "es") ? " (in Spanish)" : "") : "";
       // Only replace text the form wrote itself, never what someone typed.
       if (!s.value.trim() || s.value === autoSummary) { s.value = next; autoSummary = next; }
     }
@@ -117,9 +124,11 @@
       opened: async function () {
         var r = await loadTemplates();
         templates = r.rows;
+        // Spanish-form applicants see the Spanish and bilingual templates first.
+        if (a.language === "es") templates = templates.filter(isSpanish).concat(templates.filter(function (t) { return !isSpanish(t); }));
         pick.innerHTML = "";
         var o0 = el("option", null, templates.length ? "— None —" : "No templates yet"); o0.value = ""; pick.appendChild(o0);
-        templates.forEach(function (t) { var o = el("option", null, t.title); o.value = t.id; pick.appendChild(o); });
+        templates.forEach(function (t) { var o = el("option", null, t.title + (LANG_NOTE[t.language] || "")); o.value = t.id; pick.appendChild(o); });
         pick.disabled = !templates.length;
         none.textContent = r.error ? "Could not load templates: " + RR.errText(r.error) : (templates.length ? "" : "Add one on the Documents page: kind Template, with typed text. Placeholders: {first_name}, {name}, {position}, {location}, {my_name}.");
         none.hidden = !none.textContent;
