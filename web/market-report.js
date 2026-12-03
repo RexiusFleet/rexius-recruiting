@@ -34,20 +34,65 @@
   var BENEFIT_LABEL = {}; BENEFITS.forEach(function (b) { BENEFIT_LABEL[b[0]] = b[1]; });
   function benefitLabel(k) { return BENEFIT_LABEL[k] || k; }
   function benefitList(keys) { return (keys || []).map(benefitLabel).join(", "); }
-  // What the run says about benefits, as rows and sentences both renderers use. Null on runs
-  // from before benefits were recorded or where no posting listed any.
-  function benefitsModel(check) {
-    var b = check.benefits; if (!b || !b.categories || !b.categories.length) return null;
-    var rex = b.rexius || null;
-    var rows = b.categories.map(function (c) { return { label: benefitLabel(c.key), count: c.count, share: c.share, common: (b.common || []).indexOf(c.key) >= 0, rexius: rex ? rex.indexOf(c.key) >= 0 : null }; });
-    var basis = b.postings_with_benefits + " of " + b.postings_total + " postings listed benefits";
+  // What the run says about benefits, as rows and sentences both renderers use. Worked out here
+  // from the run's postings rather than the copy the run saved, so that:
+  //   * each employer counts once (an employer with four postings used to count four times), with
+  //     the benefits listed on any of its postings;
+  //   * the comparison is with the benefits ticked for the position now (`position`), so an
+  //     earlier run is compared too; without a position, the run's own copy is used.
+  // Null on runs from before benefits were recorded or where no employer listed any.
+  function employerKey(name, i) {
+    var n = String(name || "").toLowerCase();
+    if (!n.trim() || /not named|unnamed|unknown|confidential/.test(n)) return "#" + i;
+    n = n.replace(/['’`]/g, "").replace(/[^a-z0-9]+/g, " ").replace(/\b(inc|llc|co|corp|corporation|company|ltd|the)\b/g, " ").replace(/\s+/g, "");
+    return n || "#" + i;
+  }
+  function benefitKeys(list) {
+    var given = {};
+    (Array.isArray(list) ? list : []).forEach(function (k) { if (BENEFIT_LABEL[k]) given[k] = true; });
+    if (given.retirement_match) given.retirement = true;   // a match implies a plan, as in the function
+    return BENEFITS.map(function (b) { return b[0]; }).filter(function (k) { return given[k]; });
+  }
+  function median(xs) { var s = xs.slice().sort(function (a, b) { return a - b; }), m = Math.floor(s.length / 2); return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; }
+  function benefitsModel(check, position) {
+    var postings = Array.isArray(check.postings) ? check.postings : [];
+    if (!postings.some(function (x) { return Array.isArray(x.benefits); })) return null;
+    var employers = {}, order = [];
+    postings.forEach(function (x, i) {
+      var k = employerKey(x.employer, i);
+      if (!employers[k]) { employers[k] = {}; order.push(k); }
+      benefitKeys(x.benefits).forEach(function (b) { employers[k][b] = true; });
+    });
+    var lists = order.map(function (k) { return Object.keys(employers[k]); });
+    var withAny = lists.filter(function (l) { return l.length; });
+    if (!withAny.length) return null;
+    var cats = BENEFITS.map(function (b) {
+      var count = withAny.filter(function (l) { return l.indexOf(b[0]) >= 0; }).length;
+      return { key: b[0], count: count, share: Math.round(100 * count / withAny.length) };
+    }).filter(function (c) { return c.count > 0; }).sort(function (x, y) { return y.count - x.count; });
+    var common = cats.filter(function (c) { return c.count >= 2 && c.count * 2 >= withAny.length; }).map(function (c) { return c.key; });
+    var ticked = position && Array.isArray(position.benefits) ? position.benefits : (check.benefits && check.benefits.rexius) || [];
+    var rex = ticked.length ? benefitKeys(ticked) : null;
+    var gaps = rex ? common.filter(function (k) { return rex.indexOf(k) < 0; }) : [];
+    var also = rex ? rex.filter(function (k) { return common.indexOf(k) < 0; }) : [];
+    var rows = cats.map(function (c) { return { label: benefitLabel(c.key), count: c.count, share: c.share, common: common.indexOf(c.key) >= 0, rexius: rex ? rex.indexOf(c.key) >= 0 : null }; });
+    var basis = withAny.length + " of " + plural(order.length, "employer", "employers") + " listed benefits" + (postings.length !== order.length ? ", from " + plural(postings.length, "posting", "postings") : "");
     var line;
     if (!rex) line = "Rexius' benefits for this position are not filled in, so nothing is compared.";
-    else if ((b.gaps || []).length) line = "Commonly listed and not among Rexius' benefits for this position: " + benefitList(b.gaps) + ".";
-    else if ((b.common || []).length) line = "Rexius offers every benefit that at least half of these postings list.";
-    else line = "No benefit was listed by at least half of these postings.";
-    return { rows: rows, basis: basis, line: line, gaps: b.gaps || [], common: b.common || [], rexius: rex, also: b.also_offered || [],
-      caveat: "Counted from the postings that listed any benefit; a posting that shows none is not counted as offering none." };
+    else if (gaps.length) line = "Commonly listed and not among Rexius' benefits for this position: " + benefitList(gaps) + ".";
+    else if (common.length) line = "Rexius offers every benefit that at least half of these employers list.";
+    else line = "No benefit was listed by at least half of these employers.";
+    // How much others put in their postings, beside how much Rexius lists: counts, not a score.
+    var sizes = withAny.map(function (l) { return l.length; }), none = order.length - withAny.length;
+    var lo = Math.min.apply(null, sizes), hi = Math.max.apply(null, sizes), med = median(sizes);
+    var range = (lo === hi ? String(lo) : lo + " to " + hi) + (withAny.length > 2 ? " (median " + (Math.round(med * 10) / 10) + ")" : "");
+    var spread = order.length === 1 ? "The one employer found lists " + plural(lo, "benefit", "benefits") + "."
+      : none ? "Of " + plural(order.length, "employer", "employers") + " found, " + none + (none === 1 ? " shows" : " show") + " no benefits; " +
+          (withAny.length === 1 ? "the one that does lists " + lo : "the " + withAny.length + " that do list " + range) + "."
+      : "Every employer found lists benefits, " + range + " each.";
+    if (rex) spread += " Rexius lists " + rex.length + " for this position.";
+    return { rows: rows, basis: basis, line: line, spread: spread, gaps: gaps, common: common, rexius: rex, also: also,
+      caveat: "Each employer counts once, with the benefits listed on any of its postings; an employer whose postings show none is not counted as offering none." + (rex ? " Compared with the benefits ticked for this position now." : "") };
   }
 
   // Verdict wording shared by both reports. `what` names the market side of the comparison.
@@ -73,7 +118,7 @@
     if (hasMarket) figures.push(["Others advertise", rangeText(cmp.market_low_median, cmp.market_high_median, cmp.unit) + " (medians of " + plural(cmp.ranges_compared, "range", "ranges") + " found)"]);
     figures.push(["Against the market", v.chip + ": " + v.text]);
     figures.push(["Postings found", postings.length + (ranges.length ? ", " + ranges.length + " with pay shown" : "")]);
-    var ben = benefitsModel(check);
+    var ben = benefitsModel(check, position);
     if (ben) figures.push(["Benefits", ben.basis + ". " + ben.line]);
     return {
       benefits: ben,
@@ -107,7 +152,7 @@
       out.push("Benefits others list (" + m.benefits.basis + ")");
       m.benefits.rows.forEach(function (r) { out.push("- " + r.label + ": " + r.count + " (" + r.share + "%)" + (r.rexius === true ? ", Rexius offers" : r.rexius === false ? ", not among Rexius' benefits" : "")); });
       if (m.benefits.rexius && m.benefits.also.length) out.push("Rexius also offers: " + benefitList(m.benefits.also) + ".");
-      out.push(m.benefits.line, m.benefits.caveat, "");
+      out.push(m.benefits.line, m.benefits.spread, m.benefits.caveat, "");
     }
     if (m.postings.length) {
       out.push("Who else is hiring");
@@ -153,8 +198,8 @@
     }
     if (m.benefits) {
       w.heading("Benefits others list", 50);
-      w.paragraph(m.benefits.basis + ". " + m.benefits.line, { size: 10, leading: 1.4, after: 6 });
-      w.table([{ label: "Benefit", width: 44 }, { label: "Postings listing it", width: 28, align: "right" }, { label: "Rexius", width: 28, align: "right" }],
+      w.paragraph(m.benefits.basis + ". " + m.benefits.line + " " + m.benefits.spread, { size: 10, leading: 1.4, after: 6 });
+      w.table([{ label: "Benefit", width: 44 }, { label: "Employers listing it", width: 28, align: "right" }, { label: "Rexius", width: 28, align: "right" }],
         m.benefits.rows.map(function (r) { return [{ text: r.label, style: r.common ? "semibold" : null }, r.count + " (" + r.share + "%)", r.rexius === true ? "Offers" : r.rexius === false ? "Not listed" : "—"]; }), { size: 9.5 });
       if (m.benefits.rexius && m.benefits.also.length) w.paragraph("Rexius also offers: " + benefitList(m.benefits.also) + ".", { size: 9.5, after: 4 });
       w.paragraph(m.benefits.caveat + " Benefits in bold are listed by at least half of them.", { size: 8.5, color: kit.C.mute, after: 6 });
