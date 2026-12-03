@@ -204,6 +204,7 @@
         <option value="">All statuses</option>
       </select>
       <select id="posLoc" aria-label="Location"><option value="">All locations</option></select>
+      <select id="posCount" aria-label="Count applicants for" title="Count applicants and the funnel for each position's latest opening, or since records start"><option value="opening">Latest opening</option><option value="all">All time</option></select>
       <span class="grow"></span>
       <button class="btn staff-only" id="posSpendBtn" type="button">Enter spend</button>
       <button class="btn staff-only" id="posRelinkBtn" type="button">Re-link applications</button>
@@ -213,7 +214,7 @@
     <div class="tablewrap">
       <table id="posTable">
         <thead><tr>
-          <th class="col-sel staff-only"><input type="checkbox" id="posSelAll" aria-label="Select all positions shown"></th><th>Title</th><th>Location</th><th>Status</th><th class="col-dept">Department</th><th class="col-mgr">Hiring manager</th><th class="col-pay">Pay</th><th class="col-open">Opened</th><th class="num">Applicants</th><th class="col-funnel">Funnel</th>
+          <th class="col-sel staff-only"><input type="checkbox" id="posSelAll" aria-label="Select all positions shown"></th><th>Title</th><th>Location</th><th>Status</th><th class="col-dept">Department</th><th class="col-mgr">Hiring manager</th><th class="col-pay">Pay</th><th class="col-open">Opened</th><th class="num" id="posCountTh">Applicants</th><th class="col-funnel">Funnel</th>
         </tr></thead>
         <tbody id="posRows"></tbody>
       </table>

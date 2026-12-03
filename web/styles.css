@@ -226,6 +226,8 @@ th.num, td.num { text-align: right; white-space: nowrap; }
 .drift .link, .drift .hint { color: inherit; }
 .drift .forms { opacity: .85; }
 .drift .hint .link { margin-left: 4px; }
+.funnel-pick select { margin-bottom: 8px; padding: var(--field-pad-sm); border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--paper); color: var(--ink); max-width: 100%; }
+.funnel-pick .hint { margin-top: 4px; }
 .drift-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 4px; }
 .drift-head h2 { margin: 0; flex: 1; }
 .drift-list { border-top: 1px solid color-mix(in srgb, currentColor 20%, transparent); padding: 8px 0 6px; }
