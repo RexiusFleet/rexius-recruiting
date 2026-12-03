@@ -2,6 +2,11 @@
  * return no rows to managers, and app.js hides the page from them), renders it as a table with
  * a bar on the column that matters, and exports the table as CSV. Pivots (source x stage,
  * month x location) are done here from the long-format views.
+ *
+ * The two market reports (2026-12-03) read recruiting.market_checks directly instead of a view
+ * (`load`), because the figures that matter for runs since 2026-12-03 are worked out in the
+ * browser by market-report.js (payModel) from each run's stored comparison. A report with
+ * `filter` gets a menu above the table that narrows the rows (and the CSV) to one value.
  */
 (function () {
   "use strict";
@@ -76,6 +81,12 @@
         { key: "note", label: "Note" }
       ],
       sort: function (a, b) { return String(b.opened_at).localeCompare(String(a.opened_at)) || a.title.localeCompare(b.title) || a.location.localeCompare(b.location); } },
+    { key: "market-history", title: "Market history, run to run", load: loadMarketRuns, filter: { key: "pos_label", label: "Position", all: "All positions" },
+      desc: "Every finished market check, newest first within each position: what other employers advertise for the role (median start and top; for runs since December 3, 2026 only employers with alike jobs), what Rexius advertised at the time, and the change in others' top since the position's previous run in the same pay unit. A sample from web search results, never a complete count; the change from run to run is the signal.",
+      build: buildMarketRuns },
+    { key: "market-seasons", title: "Market history by season", load: loadMarketRuns,
+      desc: "One line per position, one column per season (winter is December to February), from the last finished market check in each season: others' median start and top, and the verdict when it flags. Seasons with no run are blank.",
+      build: buildMarketSeasons },
     { key: "seasonality", title: "Seasonality", view: "report_seasonality",
       desc: "Applications per month by location. Spring is the peak; use it to time postings.",
       build: function (rows) { rows.forEach(function (r) { r.month_label = monthLabel(r.month); }); return pivot(rows, "month_label", "location", "applications", { rowLabel: "Month", totalBar: true, rowSortKey: function (r) { return r.month; }, desc: true }); } }
@@ -129,19 +140,151 @@
     var rep = REPORTS.filter(function (r) { return r.key === key; })[0];
     document.querySelectorAll("#reportList .rbtn").forEach(function (b) { b.classList.toggle("on", b.dataset.key === key); });
     $("reportTitle").textContent = rep.title; $("reportDesc").textContent = rep.desc;
+    // The cutoff note is about applications; the market reports read market checks.
+    var cutoff = document.querySelector("#reportBody .report-head .hint"); if (cutoff) cutoff.hidden = !!rep.load;
     $("reportCsv").disabled = true; $("reportNote").textContent = "";
     var box = $("reportTable"); box.innerHTML = ""; box.appendChild(el("div", "skel", "Loading…"));
-    var r = await fetchReport(rep);
+    var r = rep.load ? await rep.load() : await fetchReport(rep);
     if (current !== key) return;
     if (r.error) { box.innerHTML = ""; box.appendChild(el("div", "empty", "Could not load the report: " + RR.errText(r.error))); return; }
     var rows = r.data || [];
     var table = rep.build ? rep.build(rows.map(function (x) { return Object.assign({}, x); })) : { columns: rep.columns, rows: rep.sort ? rows.slice().sort(rep.sort) : rows.slice() };
-    lastTable = table;
     box.innerHTML = "";
-    if (!table.rows.length) { box.appendChild(el("div", "empty", "Nothing to report yet.")); return; }
-    box.appendChild(renderTable(table));
+    if (!table.rows.length) { lastTable = table; box.appendChild(el("div", "empty", table.empty || "Nothing to report yet.")); return; }
+    if (rep.filter) {
+      // A menu of the values in the filter column; the table and the CSV show only the chosen one.
+      var f = rep.filter, values = [];
+      table.rows.forEach(function (row) { if (values.indexOf(row[f.key]) < 0) values.push(row[f.key]); });
+      values.sort(function (a, b) { return String(a).localeCompare(String(b)); });
+      var lab = el("label", "report-filter", f.label + " "), sel = el("select");
+      var o0 = el("option", null, f.all); o0.value = ""; sel.appendChild(o0);
+      values.forEach(function (v) { var o = el("option", null, v); o.value = v; sel.appendChild(o); });
+      if (filterChoice[key] && values.indexOf(filterChoice[key]) >= 0) sel.value = filterChoice[key];
+      lab.appendChild(sel); box.appendChild(lab);
+      var holder = el("div"); box.appendChild(holder);
+      var draw = function () {
+        filterChoice[key] = sel.value;
+        var shown = sel.value ? table.rows.filter(function (row) { return row[f.key] === sel.value; }) : table.rows;
+        lastTable = Object.assign({}, table, { rows: shown });
+        holder.innerHTML = ""; holder.appendChild(renderTable(lastTable));
+      };
+      sel.addEventListener("change", draw); draw();
+    } else {
+      lastTable = table;
+      box.appendChild(renderTable(table));
+    }
     $("reportCsv").disabled = false;
     $("reportNote").textContent = table.note || "";
+  }
+  var filterChoice = {};
+
+  // ---------- Market history (market_checks, all positions) ----------
+  // Finished runs only (a summary and no error). Read in pages of 500, oldest first, so the
+  // change from one run to the next can be worked out in order.
+  var MARKET_COLS = "id, position_id, ran_at, comparison, below_market, posting_view, postings, pay_ranges";
+  async function loadMarketRuns() {
+    var out = [], size = 500;
+    for (var from = 0; ; from += size) {
+      var r = await sb.from("market_checks").select(MARKET_COLS).not("summary", "is", null).is("error", null)
+        .order("ran_at", { ascending: true }).order("id", { ascending: true }).range(from, from + size - 1);
+      if (r.error) return r;
+      out = out.concat(r.data || []);
+      if (!r.data || r.data.length < size) break;
+    }
+    return { data: out };
+  }
+  function moneyTxt(n) { if (n == null) return ""; var v = Number(n), whole = Math.abs(v - Math.round(v)) < 0.005; return "$" + v.toLocaleString(undefined, { minimumFractionDigits: whole ? 0 : 2, maximumFractionDigits: 2 }); }
+  function unitTxt(u) { return u === "year" ? "/yr" : u === "week" ? "/wk" : u === "mile" ? "/mile" : "/hr"; }
+  function rangeTxt(lo, hi, unit) {
+    if (lo == null && hi == null) return "";
+    if (lo == null) return "up to " + moneyTxt(hi) + unitTxt(unit);
+    if (hi == null) return moneyTxt(lo) + "+" + unitTxt(unit);
+    return (Number(lo) !== Number(hi) ? moneyTxt(lo) + "–" + moneyTxt(hi) : moneyTxt(lo)) + unitTxt(unit);
+  }
+  // Oregon seasons: winter runs December to February and is named for both years.
+  function seasonOf(ymdStr) {
+    var y = +ymdStr.slice(0, 4), m = +ymdStr.slice(5, 7);
+    if (m === 12) return { key: y + "-4", label: "Winter " + y + "–" + String(y + 1).slice(2) };
+    if (m <= 2) return { key: (y - 1) + "-4", label: "Winter " + (y - 1) + "–" + String(y).slice(2) };
+    if (m <= 5) return { key: y + "-1", label: "Spring " + y };
+    if (m <= 8) return { key: y + "-2", label: "Summer " + y };
+    return { key: y + "-3", label: "Fall " + y };
+  }
+  // One run as figures: others' median start and top in the comparison's unit, Rexius' range at
+  // the time, and the verdict (payModel for runs since 2026-12-03; the old below_market flag,
+  // which compared Rexius' top with others' median start, before then).
+  function runFigures(c) {
+    var cmp = c.comparison || {}, MR = RR.marketReport, pm = MR && MR.payModel ? MR.payModel(c) : null;
+    var unit = cmp.unit || "hour";
+    var employers = c.posting_view && c.posting_view.employers != null ? c.posting_view.employers : null;
+    var verdict = pm ? (pm.verdict.chip === "Nothing to compare" || pm.verdict.chip === "Nothing alike" ? "" : pm.verdict.chip) : (c.below_market ? "Below market (old rule)" : "");
+    return {
+      unit: unit, low: cmp.market_low_median != null ? Number(cmp.market_low_median) : null, high: cmp.market_high_median != null ? Number(cmp.market_high_median) : null,
+      basis: pm ? (cmp.basis === "alike" ? "Alike jobs" : cmp.basis === "all" ? "All employers (none alike showed pay)" : "No time-based pay found") : "All ranges found (before alike jobs were compared)",
+      counted: cmp.employers != null ? cmp.employers : cmp.ranges_compared != null ? cmp.ranges_compared : null,
+      postings: (c.postings || []).length, employers: employers,
+      rexius: rangeTxt(cmp.position_min, cmp.position_max, unit),
+      mile: cmp.per_mile ? rangeTxt(cmp.per_mile.low_median, cmp.per_mile.high_median, "mile") : "",
+      verdict: verdict
+    };
+  }
+  function posLabel(id) {
+    var p = RR.state().positionById[id];
+    return p ? p.title + " · " + p.location + (p.status && p.status !== "open" ? " (" + (STATUS_LABEL[p.status] || p.status) + ")" : "") : "(deleted position)";
+  }
+  function buildMarketRuns(runs) {
+    var prev = {}, rows = [];
+    runs.forEach(function (c) {
+      var f = runFigures(c), day = RR.oregonYmd(new Date(c.ran_at));
+      var last = prev[c.position_id + "|" + f.unit];
+      var change = last && last.high != null && f.high != null ? f.high - last.high : null;
+      rows.push({
+        pos_label: posLabel(c.position_id), ran: day, season: seasonOf(day).label,
+        postings: f.postings, counted: f.counted, basis: f.basis,
+        others: rangeTxt(f.low, f.high, f.unit), mile: f.mile,
+        change: change, change_unit: f.unit, change_from: last ? last.ran : null,
+        rexius: f.rexius, verdict: f.verdict
+      });
+      if (f.high != null) prev[c.position_id + "|" + f.unit] = { high: f.high, ran: day };
+    });
+    rows.sort(function (a, b) { return a.pos_label.localeCompare(b.pos_label) || b.ran.localeCompare(a.ran); });
+    return {
+      empty: "No market check has finished yet. Turn tracking on or press Check now on a position's page.",
+      columns: [
+        { key: "pos_label", label: "Position" },
+        { key: "ran", label: "Run", fmt: function (v) { return RR.fmtDay(v); } },
+        { key: "season", label: "Season" },
+        { key: "postings", label: "Postings found", num: true },
+        { key: "counted", label: "Employers compared", num: true },
+        { key: "basis", label: "Compared" },
+        { key: "others", label: "Others' median start–top" },
+        { key: "change", label: "Top since last run", num: true, fmt: function (v, r) { if (v == null) return r.change_from === null && r.others ? "first run" : ""; var a = Math.abs(v); return (v > 0 ? "+" : v < 0 ? "−" : "±") + moneyTxt(a) + unitTxt(r.change_unit) + " (since " + RR.fmtDay(r.change_from) + ")"; } },
+        { key: "mile", label: "Per mile (median)" },
+        { key: "rexius", label: "Rexius advertised then" },
+        { key: "verdict", label: "Verdict" }
+      ],
+      rows: rows,
+      note: "“Top since last run” compares others' median top with the position's previous run in the same pay unit. Runs before December 3, 2026 compared every range found and flagged “below market” when Rexius' top was under others' median start; later runs compare alike jobs only and flag when Rexius' top is under their median top."
+    };
+  }
+  function buildMarketSeasons(runs) {
+    var cols = {}, byPos = {};
+    runs.forEach(function (c) {
+      var f = runFigures(c), s = seasonOf(RR.oregonYmd(new Date(c.ran_at)));
+      cols[s.key] = s.label;
+      var row = byPos[c.position_id] || (byPos[c.position_id] = { _label: posLabel(c.position_id) });
+      // Runs come oldest first, so the last one written for a season is its latest.
+      var txt = rangeTxt(f.low, f.high, f.unit) || f.mile || "no pay found";
+      row[s.key] = txt + (f.verdict && f.verdict !== "At or above market" ? " · " + f.verdict.toLowerCase() : "");
+    });
+    var keys = Object.keys(cols).sort();
+    var rows = Object.keys(byPos).map(function (k) { return byPos[k]; }).sort(function (a, b) { return a._label.localeCompare(b._label); });
+    return {
+      empty: "No market check has finished yet. Turn tracking on or press Check now on a position's page.",
+      columns: [{ key: "_label", label: "Position" }].concat(keys.map(function (k) { return { key: k, label: cols[k] }; })),
+      rows: rows,
+      note: "Each cell is the last finished run in that season: others' median start and top, then the verdict when it is not “at or above market”. Compare along a row; the figures are a sample of what search results showed, not a full count."
+    };
   }
 
   // Stage names in pipeline order; funnelOnly leaves out Not selected and Withdrawn.

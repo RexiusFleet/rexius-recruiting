@@ -361,6 +361,7 @@ table.mini tr.market-different td { color: var(--faint); }
 .report { padding: 14px 24px 40px; min-width: 0; }
 .report-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 10px; }
 .report-head h2 { margin: 0; font-size: var(--fs-lg); }
+.report-filter { display: inline-flex; align-items: center; gap: 8px; margin: 0 0 10px; font-size: var(--fs-sm); }
 .report-table th:first-child, .report-table td:first-child { padding-left: 10px; }
 .report-table th:last-child, .report-table td:last-child { padding-right: 10px; }
 .report-table td { white-space: nowrap; }
