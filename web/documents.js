@@ -128,6 +128,12 @@
       var links = el("div", "links");
       if (isFile(d)) { var b = el("button", "link", "📄 View " + RR.fileName(d.storage_path)); b.type = "button"; b.addEventListener("click", function () { viewFile(d); }); links.appendChild(b); links.appendChild(el("div", "hint", "Opens here in the tracker, with a Download button.")); }
       sec.appendChild(links);
+      var used = el("div", "hint"); used.hidden = true; sec.appendChild(used);
+      usedBy(d).then(function (ps) {
+        if (!ps.length || openId !== d.id) return;
+        used.textContent = "Used as the job description for " + positionList(ps) + ".";
+        used.hidden = false;
+      });
       if (d.body) { var pre = el("div", "doc-body", d.body); sec.appendChild(pre); if (navigator.clipboard) { var cp = el("button", "btn small", "Copy text"); cp.type = "button"; cp.addEventListener("click", function () { navigator.clipboard.writeText(d.body).then(function () { cp.textContent = "Copied"; setTimeout(function () { cp.textContent = "Copy text"; }, 1500); }); }); sec.appendChild(cp); } }
       sec = RR.section(body, "History");
       sec.appendChild(el("div", "hint", "Loading…"));
@@ -185,10 +191,35 @@
   }
   async function restoreVersion(d, v) {
     if (!confirm("Make version " + v.version + " the current version of “" + d.title + "”? Today's version " + d.version + " stays in the history.")) return;
-    var r = await sb.from("documents").update({ storage_path: v.storage_path, body: v.body }).eq("id", d.id).select(COLS).single();
+    var r = await guardedUpdate(d, { storage_path: v.storage_path, body: v.body });
+    if (r.conflict) { RR.notice(conflictText(r.conflict) + " Nothing was restored; the drawer now shows the saved document."); replaceDoc(r.conflict); render(); openDocument(d.id); return; }
     if (r.error) { RR.notice("Could not restore that version: " + RR.errText(r.error)); return; }
     replaceDoc(r.data); render(); openDocument(d.id);
   }
+
+  // ---------- Overlapping edits ----------
+  // A save goes through only if the document is still as this page read it (same updated_at).
+  // If someone saved it in between, nothing is written: the caller gets the saved row back to
+  // show, and what this person typed stays in the form for them to copy.
+  async function guardedUpdate(d, patch) {
+    var r = await sb.from("documents").update(patch).eq("id", d.id).eq("updated_at", d.updated_at).select(COLS);
+    if (r.error) return { error: r.error };
+    if (r.data && r.data.length) return { data: r.data[0] };
+    var now = await sb.from("documents").select(COLS).eq("id", d.id).maybeSingle();
+    if (now.error) return { error: now.error };
+    if (!now.data) return { error: { message: "the document was deleted" } };
+    return { conflict: now.data };
+  }
+  function conflictText(fresh) {
+    return "Someone else saved “" + fresh.title + "” at " + RR.fmtDateTime(new Date(fresh.updated_at)) + ", after you opened it, so your changes were not saved.";
+  }
+
+  // ---------- Positions that use a document as their job description ----------
+  async function usedBy(d) {
+    var r = await sb.from("positions").select("id, title, location, status").eq("description_doc_id", d.id).order("title");
+    return r.error ? [] : (r.data || []);
+  }
+  function positionList(ps) { return ps.map(function (p) { return p.title + " (" + p.location + ")"; }).join(", "); }
   function replaceDoc(row) { var i = docs.findIndex(function (x) { return x.id === row.id; }); if (i >= 0) docs[i] = row; else docs.push(row); }
 
   // ---------- Retire, restore, delete for good ----------
@@ -211,7 +242,9 @@
     return box;
   }
   async function retire(d) {
-    if (!confirm("Retire “" + d.title + "”? It leaves the library list, the job description picker and the contact-log templates. Its history is kept and you can restore it.")) return;
+    var ps = await usedBy(d);
+    var linked = ps.length ? "\n\nIt is the job description for " + ps.length + " position" + (ps.length === 1 ? "" : "s") + ": " + positionList(ps) + ". " + (ps.length === 1 ? "It keeps" : "They keep") + " the link (shown as retired), and applicant summaries and market checks keep reading it. To stop that, pick another description on the position." : "";
+    if (!confirm("Retire “" + d.title + "”? It leaves the library list, the job description picker and the contact-log templates. Its history is kept and you can restore it." + linked)) return;
     var r = await sb.from("documents").update({ retired_at: new Date().toISOString(), retired_by: RR.state().session.user.id }).eq("id", d.id).select(COLS).single();
     if (r.error) { RR.notice("Could not retire: " + RR.errText(r.error)); return; }
     replaceDoc(r.data); RR.closeDrawer(); render();
@@ -225,7 +258,9 @@
     var paths = (v.data || []).map(function (x) { return x.storage_path; }).concat([d.storage_path]).filter(Boolean);
     paths = paths.filter(function (p, i) { return paths.indexOf(p) === i; });
     var n = (v.data || []).length + 1;
-    if (!confirm("Delete “" + d.title + "” for good, with all " + n + " version" + (n === 1 ? "" : "s") + (paths.length ? " and " + paths.length + " file" + (paths.length === 1 ? "" : "s") : "") + "? This cannot be undone.")) return;
+    var ps = await usedBy(d);
+    var linked = ps.length ? "\n\n" + ps.length + " position" + (ps.length === 1 ? " loses its" : "s lose their") + " job description: " + positionList(ps) + "." : "";
+    if (!confirm("Delete “" + d.title + "” for good, with all " + n + " version" + (n === 1 ? "" : "s") + (paths.length ? " and " + paths.length + " file" + (paths.length === 1 ? "" : "s") : "") + "? This cannot be undone." + linked)) return;
     if (paths.length) {
       var rs = await sb.storage.from(RR.BUCKET).remove(paths);
       if (rs.error) { RR.notice("Could not remove the files, so nothing was deleted: " + RR.errText(rs.error)); return; }
@@ -295,6 +330,18 @@
       btns.appendChild(del);
     }
     form.appendChild(btns);
+    // Shown when a save found the document changed by someone else: the form keeps what was
+    // typed (copy it), Reload opens the saved version.
+    var clash = el("div", "hint warn"); clash.hidden = true; form.appendChild(clash);
+    function showConflict(fresh) {
+      clash.innerHTML = "";
+      clash.appendChild(document.createTextNode(conflictText(fresh) + " Copy anything you typed, then reload to see their version. "));
+      var rl = el("button", "link", "Reload"); rl.type = "button";
+      rl.addEventListener("click", function () { openDocument(fresh.id); });
+      clash.appendChild(rl);
+      clash.hidden = false;
+      save.disabled = true;
+    }
     form.addEventListener("submit", async function (e) {
       e.preventDefault();
       var f = file.files && file.files[0];
@@ -316,7 +363,14 @@
       }
       var r = isNew
         ? await sb.from("documents").insert(Object.assign({ id: id, created_by: st.session.user.id }, payload)).select(COLS).single()
-        : await sb.from("documents").update(payload).eq("id", d.id).select(COLS).single();
+        : await guardedUpdate(d, payload);
+      if (r.conflict) {
+        if (newPath) await sb.storage.from(RR.BUCKET).remove([newPath]);
+        save.disabled = false; status.textContent = "";
+        replaceDoc(r.conflict); render();
+        showConflict(r.conflict);
+        return;
+      }
       if (r.error) {
         if (newPath) await sb.storage.from(RR.BUCKET).remove([newPath]);
         save.disabled = false; status.textContent = ""; RR.notice("Could not save the document: " + RR.errText(r.error)); return;
