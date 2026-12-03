@@ -1924,6 +1924,26 @@ Then merge the pull request (that publishes `web/`). Make sure the careers sync 
 2026-11-27 so `careers_pages.body_text` is filled; **Check now** under the rexius.com sync on
 the Positions page does it.
 
+**Follow-up the same day** (branch `claude/market-check-verdict`, no migration), after the first
+real Flatbed run read "At or above market" while Rexius' per-mile rate was under the one alike
+employer's:
+
+- **The verdict weighs per-mile pay too.** By the hour, week or year and per mile are judged
+  apart and worded together: **Mixed** when they disagree ("By the year, Rexius' top is at or
+  above the middle of what employers with alike jobs top out at; per mile, it is lower"), and
+  per mile alone when no time-based pay was found. Mixed is flagged like Below market on the
+  position page. `market_checks.below_market` stays the time-based verdict and falls back to
+  per mile only when there is none. This applies to every run since 2026-12-03, the Flatbed one
+  included, because the tracker works it out from the stored comparison.
+- **Base pay only.** The prompt tells Claude to leave out wait, detention, layover, stop,
+  accessorial, overtime and shift-differential rates and bonuses, for the postings found and
+  for Rexius' own posting (the Flatbed run listed Rexius' $26.75/hr wait rate as pay). New runs
+  only.
+- One employer reads as one: "The one employer with an alike job that shows pay does not top
+  out above Rexius' $82,000/yr" instead of "0 of 1".
+
+To turn it on: deploy `recruiting-market-check` (command above), then merge.
+
 ## Manual steps in Supabase (do these in order)
 
 You need: a terminal with Node 22 or newer (the Supabase CLI runs through `npx`; the

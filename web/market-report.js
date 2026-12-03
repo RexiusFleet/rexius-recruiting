@@ -117,8 +117,14 @@
   // ---------- Pay against alike jobs (runs since 2026-12-03, comparison.basis set) ----------
   function whoN(n, basis) { return basis === "alike" ? plural(n, "employer with an alike job", "employers with alike jobs") : plural(n, "employer found", "employers found"); }
   // "4 of 5 top out above Rexius' $23/hr, and 3 of 5 start above Rexius' $20/hr" (counts, no score).
-  function sitsText(topsAbove, topsOf, startsAbove, startsOf, topPhrase, startPhrase) {
+  // single (one employer): "does not top out above Rexius' $82,000/yr", for "The one employer ...".
+  function sitsText(topsAbove, topsOf, startsAbove, startsOf, topPhrase, startPhrase, single) {
     var out = [];
+    if (single) {
+      if (topsAbove != null) out.push((topsAbove ? "tops out above " : "does not top out above ") + topPhrase);
+      if (startsAbove != null && startPhrase) out.push((startsAbove ? "starts above " : "does not start above ") + startPhrase);
+      return out.join(" and ");
+    }
     if (topsAbove != null) out.push(topsAbove + " of " + topsOf + (topsAbove === 1 ? " tops" : " top") + " out above " + topPhrase);
     if (startsAbove != null && startPhrase) out.push(startsAbove + " of " + startsOf + (startsAbove === 1 ? " starts" : " start") + " above " + startPhrase);
     return out.join(", and ");
@@ -136,23 +142,37 @@
     var lines = [];
     var others = cmp.market_low_median != null || cmp.market_high_median != null ? rangeText(cmp.market_low_median, cmp.market_high_median, unit) : null;
     if (cmp.basis === "all") lines.push("None of the alike jobs found shows pay, so the figures below are from every employer found and nothing is flagged.");
-    var sits = sitsText(cmp.tops_above, cmp.tops_counted, cmp.starts_above, cmp.starts_counted, "Rexius' " + money(rexTop) + unitSuffix(unit), cmp.position_min != null ? "Rexius' " + money(cmp.position_min) + unitSuffix(unit) : null);
-    if (sits) lines.push("Of the " + whoN(cmp.employers, cmp.basis) + " that " + (cmp.employers === 1 ? "shows" : "show") + " pay, " + sits + ".");
+    var one = cmp.employers === 1;
+    var sits = sitsText(cmp.tops_above, cmp.tops_counted, cmp.starts_above, cmp.starts_counted, "Rexius' " + money(rexTop) + unitSuffix(unit), cmp.position_min != null ? "Rexius' " + money(cmp.position_min) + unitSuffix(unit) : null, one);
+    if (sits) lines.push(one ? "The one " + (cmp.basis === "alike" ? "employer with an alike job" : "employer found") + " that shows pay " + sits + "."
+      : "Of the " + whoN(cmp.employers, cmp.basis) + " that show pay, " + sits + ".");
     var pm = cmp.per_mile, mile = null;
     if (pm) {
       mile = rangeText(pm.low_median, pm.high_median, "mile");
       var ml = "Per mile: " + (pm.rexius_min != null ? "Rexius' posting shows " + rangeText(pm.rexius_min, pm.rexius_max, "mile") : "Rexius' posting shows no per-mile rate") + ". " +
         whoN(pm.employers, pm.basis).replace(/^./, function (c) { return c.toUpperCase(); }) + (pm.employers === 1 ? " shows " : " show ") + mile + (pm.employers > 1 ? " (median start and top)" : "");
-      var msits = pm.rexius_min != null ? sitsText(pm.tops_above, pm.tops_counted, pm.starts_above, pm.starts_counted, "Rexius' rate", "it") : "";
-      lines.push(ml + (msits ? "; " + msits : "") + ".");
+      var msits = pm.rexius_min != null ? sitsText(pm.tops_above, pm.tops_counted, pm.starts_above, pm.starts_counted, "Rexius' rate", "it", pm.employers === 1) : "";
+      lines.push(ml + (msits ? "; " + (pm.employers === 1 ? "it " : "") + msits : "") + ".");
     }
-    var v = cmp.below_market === true ? { chip: "Below market", tone: "warn", text: "Rexius' top is lower than the middle of what employers with alike jobs top out at." }
-      : cmp.below_market === false ? { chip: "At or above market", tone: "good", text: "Rexius' top is at or above the middle of what employers with alike jobs top out at." }
+    // The verdict weighs both sides: pay by the hour, week or year (in the position's unit) and,
+    // apart, per mile. When they disagree it says "Mixed" rather than letting one hide the other.
+    // tb is worked out from the stored figures, since below_market falls back to per mile when
+    // there is no time-based verdict (comparePay in market-compare.mjs).
+    var tb = cmp.basis === "alike" && rexTop != null && cmp.tops_counted && cmp.market_high_median != null ? Number(rexTop) < Number(cmp.market_high_median) : null;
+    var mb = pm && pm.basis === "alike" && pm.below_market != null ? pm.below_market : null;
+    var by = unit === "year" ? "By the year" : "By the hour", MID = "the middle of what employers with alike jobs top out at";
+    var v = tb === false && mb === true ? { chip: "Mixed", tone: "warn", text: by + ", Rexius' top is at or above " + MID + "; per mile, it is lower." }
+      : tb === true && mb === false ? { chip: "Mixed", tone: "warn", text: by + ", Rexius' top is lower than " + MID + "; per mile, it is at or above." }
+      : tb === true ? { chip: "Below market", tone: "warn", text: "Rexius' top is lower than " + MID + (mb === true ? ", " + by.toLowerCase() + " and per mile." : ".") }
+      : tb === false ? { chip: "At or above market", tone: "good", text: "Rexius' top is at or above " + MID + (mb === false ? ", " + by.toLowerCase() + " and per mile." : ".") }
+      : mb === true ? { chip: "Below market", tone: "warn", text: "Per mile, Rexius' rate is lower than " + MID + "." }
+      : mb === false ? { chip: "At or above market", tone: "good", text: "Per mile, Rexius' rate is at or above " + MID + "." }
       : cmp.basis === "all" ? { chip: "Nothing alike", tone: "neutral", text: "No alike job found shows pay, so nothing is flagged." }
       : !cmp.basis ? { chip: "Nothing to compare", tone: "neutral", text: "No posting found shows pay by the hour, week or year." }
       : { chip: "Nothing to compare", tone: "neutral", text: rexTop == null ? "Rexius has no advertised range to compare." : "No top figure was found to compare." };
     return { others: others, othersLabel: cmp.basis === "alike" ? "Alike jobs advertise" : "Others advertise",
-      othersSub: (others ? "Median start and top of " : "") + plural(cmp.employers, cmp.basis === "alike" ? "employer with an alike job" : "employer", cmp.basis === "alike" ? "employers with alike jobs" : "employers"),
+      othersSub: others && one ? "From the one " + (cmp.basis === "alike" ? "employer with an alike job" : "employer found") + " that shows pay"
+        : (others ? "Median start and top of " : "") + plural(cmp.employers, cmp.basis === "alike" ? "employer with an alike job" : "employer", cmp.basis === "alike" ? "employers with alike jobs" : "employers"),
       mile: mile, lines: lines, verdict: v, basis: cmp.basis };
   }
 
