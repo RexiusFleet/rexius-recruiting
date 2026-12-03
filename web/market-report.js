@@ -30,7 +30,7 @@
   var TRIGGER = { manual: "run by hand", schedule: "scheduled run", opened: "run when the position opened" };
 
   // Benefit categories a market check records (the same keys as positions.benefits), in order.
-  var BENEFITS = [["health", "Health insurance"], ["dental", "Dental"], ["vision", "Vision"], ["retirement", "Retirement plan"], ["retirement_match", "Retirement match"], ["pto", "Paid time off"], ["holidays", "Paid holidays"], ["bonus", "Bonus or profit sharing"], ["year_round", "Year-round work"], ["training", "Paid training or licence"], ["gear", "Uniform, boots or tools"], ["life_disability", "Life or disability insurance"]];
+  var BENEFITS = [["health", "Health insurance"], ["dental", "Dental"], ["vision", "Vision"], ["retirement", "Retirement plan"], ["retirement_match", "Retirement match"], ["pto", "Paid time off"], ["holidays", "Paid holidays"], ["bonus", "Bonus or profit sharing"], ["signing_bonus", "Hiring or sign-on bonus"], ["referral_bonus", "Referral bonus"], ["year_round", "Year-round work"], ["training", "Paid training or licence"], ["gear", "Uniform, boots or tools"], ["discount", "Employee discount"], ["life_disability", "Life or disability insurance"]];
   var BENEFIT_LABEL = {}; BENEFITS.forEach(function (b) { BENEFIT_LABEL[b[0]] = b[1]; });
   function benefitLabel(k) { return BENEFIT_LABEL[k] || k; }
   function benefitList(keys) { return (keys || []).map(benefitLabel).join(", "); }
@@ -57,16 +57,19 @@
   function benefitsModel(check, position) {
     var postings = Array.isArray(check.postings) ? check.postings : [];
     if (!postings.some(function (x) { return Array.isArray(x.benefits); })) return null;
-    var employers = {}, order = [];
+    var employers = {}, saysNone = {}, order = [];
     postings.forEach(function (x, i) {
       var k = employerKey(x.employer, i);
       if (!employers[k]) { employers[k] = {}; order.push(k); }
       benefitKeys(x.benefits).forEach(function (b) { employers[k][b] = true; });
+      if (x.no_benefits === true) saysNone[k] = true;   // the posting says no benefits come with the job
     });
     var lists = order.map(function (k) { return Object.keys(employers[k]); });
     var withAny = lists.filter(function (l) { return l.length; });
-    if (!withAny.length) return null;
-    var cats = BENEFITS.map(function (b) {
+    // An employer says none only when none of its postings lists anything.
+    var sayNone = order.filter(function (k, i) { return saysNone[k] && !lists[i].length; }).length;
+    if (!withAny.length && !sayNone) return null;
+    var cats = !withAny.length ? [] : BENEFITS.map(function (b) {
       var count = withAny.filter(function (l) { return l.indexOf(b[0]) >= 0; }).length;
       return { key: b[0], count: count, share: Math.round(100 * count / withAny.length) };
     }).filter(function (c) { return c.count > 0; }).sort(function (x, y) { return y.count - x.count; });
@@ -79,20 +82,25 @@
     var basis = withAny.length + " of " + plural(order.length, "employer", "employers") + " listed benefits" + (postings.length !== order.length ? ", from " + plural(postings.length, "posting", "postings") : "");
     var line;
     if (!rex) line = "Rexius' benefits for this position are not filled in, so nothing is compared.";
+    else if (!withAny.length) line = "No employer found listed a benefit, so nothing is compared.";
     else if (gaps.length) line = "Commonly listed and not among Rexius' benefits for this position: " + benefitList(gaps) + ".";
     else if (common.length) line = "Rexius offers every benefit that at least half of these employers list.";
     else line = "No benefit was listed by at least half of these employers.";
     // How much others put in their postings, beside how much Rexius lists: counts, not a score.
-    var sizes = withAny.map(function (l) { return l.length; }), none = order.length - withAny.length;
-    var lo = Math.min.apply(null, sizes), hi = Math.max.apply(null, sizes), med = median(sizes);
-    var range = (lo === hi ? String(lo) : lo + " to " + hi) + (withAny.length > 2 ? " (median " + (Math.round(med * 10) / 10) + ")" : "");
-    var spread = order.length === 1 ? "The one employer found lists " + plural(lo, "benefit", "benefits") + "."
-      : none ? "Of " + plural(order.length, "employer", "employers") + " found, " + none + (none === 1 ? " shows" : " show") + " no benefits; " +
-          (withAny.length === 1 ? "the one that does lists " + lo : "the " + withAny.length + " that do list " + range) + "."
+    // An employer that says it offers none is told apart from one whose postings show none.
+    var sizes = withAny.map(function (l) { return l.length; }), showNone = order.length - withAny.length - sayNone;
+    var lo = sizes.length ? Math.min.apply(null, sizes) : 0, hi = sizes.length ? Math.max.apply(null, sizes) : 0;
+    var range = (lo === hi ? String(lo) : lo + " to " + hi) + (withAny.length > 2 ? " (median " + (Math.round(median(sizes) * 10) / 10) + ")" : "");
+    var notListing = [];
+    if (sayNone) notListing.push(sayNone + (sayNone === 1 ? " says it offers" : " say they offer") + " no benefits");
+    if (showNone) notListing.push(showNone + (showNone === 1 ? " shows" : " show") + (sayNone ? " none" : " no benefits"));
+    var listing = !withAny.length ? "" : withAny.length === 1 ? "the one that does lists " + lo : "the " + withAny.length + " that do list " + range;
+    var spread = order.length === 1 ? (withAny.length ? "The one employer found lists " + plural(lo, "benefit", "benefits") + "." : "The one employer found says it offers no benefits.")
+      : notListing.length ? "Of " + plural(order.length, "employer", "employers") + " found, " + notListing.join(" and ") + (listing ? "; " + listing : "") + "."
       : "Every employer found lists benefits, " + range + " each.";
     if (rex) spread += " Rexius lists " + rex.length + " for this position.";
-    return { rows: rows, basis: basis, line: line, spread: spread, gaps: gaps, common: common, rexius: rex, also: also,
-      caveat: "Each employer counts once, with the benefits listed on any of its postings; an employer whose postings show none is not counted as offering none." + (rex ? " Compared with the benefits ticked for this position now." : "") };
+    return { rows: rows, basis: basis, line: line, spread: spread, gaps: gaps, common: common, rexius: rex, also: also, sayNone: sayNone,
+      caveat: "Each employer counts once, with the benefits listed on any of its postings. An employer whose postings show no benefits is not counted as offering none; only one whose posting says so is." + (rex ? " Compared with the benefits ticked for this position now." : "") };
   }
 
   // Verdict wording shared by both reports. `what` names the market side of the comparison.
@@ -199,10 +207,10 @@
     if (m.benefits) {
       w.heading("Benefits others list", 50);
       w.paragraph(m.benefits.basis + ". " + m.benefits.line + " " + m.benefits.spread, { size: 10, leading: 1.4, after: 6 });
-      w.table([{ label: "Benefit", width: 44 }, { label: "Employers listing it", width: 28, align: "right" }, { label: "Rexius", width: 28, align: "right" }],
+      if (m.benefits.rows.length) w.table([{ label: "Benefit", width: 44 }, { label: "Employers listing it", width: 28, align: "right" }, { label: "Rexius", width: 28, align: "right" }],
         m.benefits.rows.map(function (r) { return [{ text: r.label, style: r.common ? "semibold" : null }, r.count + " (" + r.share + "%)", r.rexius === true ? "Offers" : r.rexius === false ? "Not listed" : "—"]; }), { size: 9.5 });
       if (m.benefits.rexius && m.benefits.also.length) w.paragraph("Rexius also offers: " + benefitList(m.benefits.also) + ".", { size: 9.5, after: 4 });
-      w.paragraph(m.benefits.caveat + " Benefits in bold are listed by at least half of them.", { size: 8.5, color: kit.C.mute, after: 6 });
+      w.paragraph(m.benefits.caveat + (m.benefits.rows.length ? " Benefits in bold are listed by at least half of them." : ""), { size: 8.5, color: kit.C.mute, after: 6 });
     }
     if (m.postings.length) {
       w.heading("Who else is hiring", 50);

@@ -1278,6 +1278,8 @@ exception when check_violation then
 end $$;
 rollback to sp;
 select pg_temp.check('benefits: only the known categories are accepted', (select count(*) from recruiting.positions where 'free_lunch' = any(benefits)) = 0);
+update recruiting.positions set benefits = array['health','signing_bonus','referral_bonus','discount'] where benefits_note = 'test';
+select pg_temp.check('hr: can tick a sign-on bonus, a referral bonus and an employee discount', (select count(*) from recruiting.positions where benefits = array['health','signing_bonus','referral_bonus','discount']) = 1);
 select pg_temp.check('hr: reads the benefits block of a run', (select count(*) from recruiting.market_checks where benefits -> 'gaps' ? 'retirement_match') = 1);
 select pg_temp.as_user('33333333-3333-3333-3333-333333333333');
 select pg_temp.check('manager: reads a position''s benefits', (select count(*) from recruiting.positions where cardinality(benefits) > 0) >= 1);

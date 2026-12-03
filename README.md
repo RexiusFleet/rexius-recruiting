@@ -1828,6 +1828,38 @@ now** under the rexius.com sync once so every job page's text is stored before t
 Existing summaries show "from before the tracker compared applications with other positions"
 until they are summarized again.
 
+## What the new benefit categories created
+
+The market check's benefits gain three categories and tell "says no benefits" apart from "shows
+none" (2026-12-03, branch `claude/benefit-categories`, migration
+`20261125000100_benefit_categories.sql`).
+
+- **Three categories** staff can tick for a position and a run records for a posting:
+  `signing_bonus` (Hiring or sign-on bonus), `referral_bonus` (Referral bonus) and `discount`
+  (Employee discount), fifteen in all. `bonus` stays the performance or annual bonus and profit
+  sharing, and the prompt now says a sign-on or referral bonus is not one. The migration only
+  widens the check on `positions.benefits`.
+- **Says no benefits.** A posting that itself says no benefits come with the job now carries
+  `"no_benefits": true` inside `market_checks.postings` (no column). The function sets it only
+  when no category is listed for that posting. On the position page such a posting reads "Says
+  no benefits come with the job", and the benefits line counts those employers apart: "Of 6
+  employers found, 2 say they offer no benefits and 1 shows none; the 3 that do list 1 to 3".
+  An employer whose postings show no benefits is still never counted as offering none. The
+  saved summary (`market_checks.benefits`) gains `postings_saying_none`; the tracker does not
+  show it.
+- **Earlier runs** have no `no_benefits`, so their employers that show none all count as
+  "show no benefits", as before.
+- **Tests.** One more policy check: staff can tick the new categories.
+
+To turn it on, in this order (the page offers the new tick boxes, which the old check refuses):
+
+```sh
+npm run db:migrate
+npx supabase functions deploy recruiting-market-check --no-verify-jwt
+```
+
+Then merge the pull request (that publishes `web/`).
+
 ## Manual steps in Supabase (do these in order)
 
 You need: a terminal with Node 22 or newer (the Supabase CLI runs through `npx`; the

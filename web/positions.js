@@ -1724,20 +1724,22 @@
     wrap.appendChild(el("div", "q", "Benefits others list (" + m.basis + ")"));
     if (m.gaps.length) { var g = el("div", "notice-inline"); g.appendChild(el("span", "tag", "Benefits gap")); g.appendChild(document.createTextNode(m.line)); wrap.appendChild(g); }
     else wrap.appendChild(el("div", "meta", m.line));
-    var tbl = el("table", "mini");
-    var thead = el("thead"); var trh = el("tr"); ["Benefit", "Employers", "Rexius"].forEach(function (h) { trh.appendChild(el("th", null, h)); }); thead.appendChild(trh); tbl.appendChild(thead);
-    var tbody = el("tbody");
-    m.rows.forEach(function (r) {
-      var tr = el("tr");
-      var td = el("td", null, r.label); if (r.common) td.style.fontWeight = "600"; tr.appendChild(td);
-      tr.appendChild(el("td", "num", r.count + " (" + r.share + "%)"));
-      tr.appendChild(el("td", "num", r.rexius === true ? "Offers" : r.rexius === false ? "Not listed" : "—"));
-      tbody.appendChild(tr);
-    });
-    tbl.appendChild(tbody); wrap.appendChild(tbl);
+    if (m.rows.length) {
+      var tbl = el("table", "mini");
+      var thead = el("thead"); var trh = el("tr"); ["Benefit", "Employers", "Rexius"].forEach(function (h) { trh.appendChild(el("th", null, h)); }); thead.appendChild(trh); tbl.appendChild(thead);
+      var tbody = el("tbody");
+      m.rows.forEach(function (r) {
+        var tr = el("tr");
+        var td = el("td", null, r.label); if (r.common) td.style.fontWeight = "600"; tr.appendChild(td);
+        tr.appendChild(el("td", "num", r.count + " (" + r.share + "%)"));
+        tr.appendChild(el("td", "num", r.rexius === true ? "Offers" : r.rexius === false ? "Not listed" : "—"));
+        tbody.appendChild(tr);
+      });
+      tbl.appendChild(tbody); wrap.appendChild(tbl);
+    }
     wrap.appendChild(el("div", "meta", m.spread));
     if (m.rexius && m.also.length) wrap.appendChild(el("div", "meta", "Rexius also offers: " + m.also.map(RR.marketReport.benefitLabel).join(", ") + "."));
-    wrap.appendChild(el("div", "hint", m.caveat + " Bold: listed by at least half of them."));
+    wrap.appendChild(el("div", "hint", m.caveat + (m.rows.length ? " Bold: listed by at least half of them." : "")));
     return wrap;
   }
   // noFlag: leave out "below market" (the fold's closed line shows it as a tag instead).
@@ -1795,6 +1797,7 @@
         var bits = [x.pay_text, x.location, x.posted ? "posted " + RR.fmtDay(x.posted) : null].filter(Boolean);
         if (bits.length) li.appendChild(el("span", "meta", " · " + bits.join(" · ")));
         if ((x.benefits || []).length) { var bl = el("div", "meta", "Benefits: " + x.benefits.map(RR.marketReport ? RR.marketReport.benefitLabel : String).join(", ")); if (x.benefits_text) bl.title = x.benefits_text; li.appendChild(bl); }
+        else if (x.no_benefits === true) { var nb = el("div", "meta", "Says no benefits come with the job"); if (x.benefits_text) nb.title = x.benefits_text; li.appendChild(nb); }
         ul.appendChild(li);
       });
       wrap.appendChild(ul);
