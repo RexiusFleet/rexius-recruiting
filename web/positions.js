@@ -34,7 +34,7 @@
     hide: function () {},
     appsChanged: function () { renderAll(); if (openId && openId !== "new" && openId !== "spend") openPosition(openId); },
     drawerClosed: function () { openId = null; stopMarketPoll(); stopNationalPoll(); history.replaceState(null, "", "#/positions"); },
-    reset: function () { aliases = []; postings = []; spend = []; docs = []; loaded = false; openId = null; picked = {}; live = { data: null, error: null, loading: null }; site = { pages: [], runs: [], loaded: false, busy: false }; stopMarketPoll(); stopNationalPoll(); }
+    reset: function () { costs = { market: [], national: [], loaded: false }; aliases = []; postings = []; spend = []; docs = []; loaded = false; openId = null; picked = {}; live = { data: null, error: null, loading: null }; site = { pages: [], runs: [], loaded: false, busy: false }; stopMarketPoll(); stopNationalPoll(); }
   });
 
   async function show(param) {
@@ -43,6 +43,7 @@
     else await loadDocs();
     renderAll();
     refreshDropdowns(false);
+    loadCosts();
     if (param === "new") newPosition({});
     else if (param === "spend") openSpend();
     else if (param && RR.state().positionById[param]) openPosition(param);
@@ -271,6 +272,7 @@
     renderSite();
     renderTable(statsByPosition());
     renderUnmatched();
+    renderCosts();
   }
   function renderDrift() {
     var box = $("posDrift"); box.innerHTML = "";
@@ -344,6 +346,109 @@
     });
     return b;
   }
+  // ---------- What the market and national checks cost (admins only) ----------
+  // Everyone sees the checks' results; only admins see the spending, worked out from each run's
+  // stored tokens and web searches at list price. The runs store input tokens as one total (cache
+  // reads included), so this is an upper estimate; the Claude Console bill is the exact figure.
+  // List prices per million tokens (2026-12), as in recruiting-applicant-summary; web search is
+  // $10 per 1,000 searches. A model missing here is counted as a run without a price.
+  var MODEL_PRICES = {
+    "claude-opus-5-5": { input: 4, output: 20 }, "claude-opus-5": { input: 5, output: 25 },
+    "claude-opus-4-8": { input: 5, output: 25 }, "claude-sonnet-5-5": { input: 2, output: 10 },
+    "claude-fable-5-1": { input: 10, output: 50 }, "claude-fable-5-2": { input: 8, output: 40 }
+  };
+  var SEARCH_PRICE = 0.01;
+  var WEEKS_PER_MONTH = 52 / 12;
+  var costs = { market: [], national: [], loaded: false };
+  function runCost(r) {
+    var p = MODEL_PRICES[r.model];
+    if (!p) return null;
+    return ((r.input_tokens || 0) * p.input + (r.output_tokens || 0) * p.output) / 1e6 + (r.searches || 0) * SEARCH_PRICE;
+  }
+  function monthStart(d, back) { return new Date(d.getFullYear(), d.getMonth() - (back || 0), 1); }
+  async function loadCosts() {
+    if (RR.state().role !== "admin") { costs = { market: [], national: [], loaded: false }; renderCosts(); return; }
+    var since = monthStart(new Date(), 1).toISOString();
+    var cols = "id, position_id, ran_at, input_tokens, output_tokens, searches, model, error";
+    var r = await Promise.all([
+      sb.from("market_checks").select(cols + ", trigger").gte("ran_at", since).order("ran_at", { ascending: false }).limit(1000),
+      sb.from("national_checks").select(cols).gte("ran_at", since).order("ran_at", { ascending: false }).limit(1000)
+    ]);
+    if (r[0].error || r[1].error) { costs = { market: [], national: [], loaded: false, error: RR.errText(r[0].error || r[1].error) }; renderCosts(); return; }
+    costs = { market: r[0].data || [], national: r[1].data || [], loaded: true };
+    renderCosts();
+  }
+  function costSummary(fromIso, toIso) {
+    function within(x) { return x.ran_at >= fromIso && (!toIso || x.ran_at < toIso); }
+    var out = { runs: 0, dollars: 0, unpriced: 0, market: 0, marketDollars: 0, national: 0, nationalDollars: 0, scheduled: 0, byPosition: {} };
+    function add(x, kind) {
+      var c = runCost(x); out.runs++; out[kind]++;
+      if (kind === "market" && x.trigger === "schedule") out.scheduled++;
+      if (c == null) { out.unpriced++; return; }
+      out.dollars += c; out[kind + "Dollars"] += c;
+      var b = out.byPosition[x.position_id] || (out.byPosition[x.position_id] = { runs: 0, dollars: 0 });
+      b.runs++; b.dollars += c;
+    }
+    costs.market.filter(within).forEach(function (x) { add(x, "market"); });
+    costs.national.filter(within).forEach(function (x) { add(x, "national"); });
+    return out;
+  }
+  // What the scheduled market checks come to in a month at today's tracking: each tracked open
+  // position's runs per month times its average recent run (or the overall average).
+  function scheduledOutlook() {
+    var st = RR.state(), tracked = st.positions.filter(function (p) { return p.status === "open" && p.market_tracking; });
+    var priced = costs.market.map(runCost).filter(function (c) { return c != null && c > 0; });
+    var overall = priced.length ? priced.reduce(function (a, b) { return a + b; }, 0) / priced.length : 0.55;
+    var weekly = 0, monthly = 0, dollars = 0;
+    tracked.forEach(function (p) {
+      var mine = costs.market.filter(function (x) { return x.position_id === p.id; }).map(runCost).filter(function (c) { return c != null && c > 0; });
+      var avg = mine.length ? mine.reduce(function (a, b) { return a + b; }, 0) / mine.length : overall;
+      var perMonth = p.market_interval_days === 7 ? WEEKS_PER_MONTH : 30.44 / (p.market_interval_days || 30);
+      if (p.market_interval_days === 7) weekly++; else monthly++;
+      dollars += avg * perMonth;
+    });
+    return { tracked: tracked.length, weekly: weekly, monthly: monthly, dollars: dollars };
+  }
+  function renderCosts() {
+    var box = $("posCosts");
+    if (!box) { box = el("div", "sitebox costbox"); box.id = "posCosts"; var site = $("posSite"); site.parentNode.insertBefore(box, site.nextSibling); }
+    box.innerHTML = "";
+    if (RR.state().role !== "admin" || (!costs.loaded && !costs.error)) { box.hidden = true; return; }
+    box.hidden = false;
+    box.appendChild(el("h2", null, "Market check spending (admins only)"));
+    if (costs.error) { box.appendChild(el("p", "status", "Could not load the runs: " + costs.error)); return; }
+    var now = new Date(), thisStart = monthStart(now, 0), lastStart = monthStart(now, 1);
+    var monthName = function (d) { return d.toLocaleDateString(undefined, { month: "long" }); };
+    var cur = costSummary(thisStart.toISOString(), null), prev = costSummary(lastStart.toISOString(), thisStart.toISOString());
+    function dollars(n) { return "$" + n.toFixed(2); }
+    function runs(n, word) { return n + " " + word + (n === 1 ? "" : "s"); }
+    var parts = [];
+    if (cur.market) parts.push(runs(cur.market, "market check") + " " + dollars(cur.marketDollars) + (cur.scheduled ? ", " + cur.scheduled + " of them scheduled" : ""));
+    if (cur.national) parts.push(runs(cur.national, "national check") + " " + dollars(cur.nationalDollars));
+    var line = monthName(now) + " so far: " + (cur.runs ? "about " + dollars(cur.dollars) + " (" + parts.join("; ") + ")" : "no runs") +
+      ". " + monthName(lastStart) + ": " + (prev.runs ? "about " + dollars(prev.dollars) + " (" + runs(prev.runs, "run") + ")" : "no runs") + ".";
+    box.appendChild(el("p", "status", line));
+    var o = scheduledOutlook();
+    box.appendChild(el("p", "status", o.tracked
+      ? "Tracked on a schedule: " + runs(o.tracked, "open position") + " (" + [o.weekly ? o.weekly + " weekly" : "", o.monthly ? o.monthly + " monthly" : ""].filter(Boolean).join(", ") + "), about " + dollars(o.dollars) + " a month at recent run costs. Check now and national checks come on top."
+      : "No open position is tracked on a schedule, so checks cost money only when someone runs one."));
+    var ids = Object.keys(cur.byPosition);
+    if (ids.length) {
+      var d = el("details", "cost-detail");
+      d.appendChild(el("summary", null, "By position this month"));
+      var tbl = el("table", "mini"), tb = el("tbody");
+      var th = el("thead"), trh = el("tr"); ["Position", "Runs", "About"].forEach(function (h, i) { trh.appendChild(el("th", i ? "num" : null, h)); }); th.appendChild(trh); tbl.appendChild(th);
+      ids.sort(function (a, b) { return cur.byPosition[b].dollars - cur.byPosition[a].dollars; }).forEach(function (id) {
+        var p = RR.state().positionById[id], b = cur.byPosition[id], tr = el("tr"), td = el("td");
+        if (p) td.appendChild(linkBtn(p.title + " (" + p.location + ")", function () { openPosition(id); })); else td.textContent = "(removed position)";
+        tr.appendChild(td); tr.appendChild(el("td", "num", String(b.runs))); tr.appendChild(el("td", "num", dollars(b.dollars)));
+        tb.appendChild(tr);
+      });
+      tbl.appendChild(tb); d.appendChild(tbl); box.appendChild(d);
+    }
+    box.appendChild(el("p", "hint", "Worked out from each run's tokens and web searches at Claude list prices, so a little above the real bill (cached input costs less). The Claude Console shows the exact amount and the monthly cap." + (cur.unpriced ? " " + runs(cur.unpriced, "run") + " used a model without a price here and " + (cur.unpriced === 1 ? "is" : "are") + " not counted." : "")));
+  }
+
   // ---------- rexius.com careers page ----------
   // The Edge Function recruiting-careers-sync compares the job pages on rexius.com/blogs/careers
   // with the positions every morning: a position closes when its page is taken down, opens when
