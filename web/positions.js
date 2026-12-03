@@ -2,7 +2,7 @@
  * and a funnel, flags drift between open positions and the application forms' live dropdowns in
  * Jotform, shows what the daily rexius.com careers page sync changed and what it needs staff to
  * decide, manages position aliases (so applications match), and, for staff, postings, channel
- * spend, and opening or closing several positions at once from the list.
+ * spend (per posting, or a month of every paid posting at once), and opening or closing several positions at once from the list.
  * A position is the role, kept for good: each period it was open is an opening, and each change
  * of the advertised range is logged in its pay history (both written by database triggers).
  * Managers get the same page read-only (no spend; RLS returns nothing for them anyway).
@@ -28,7 +28,7 @@
   RR.registerPage("positions", {
     show: show,
     hide: function () {},
-    appsChanged: function () { renderAll(); if (openId && openId !== "new") openPosition(openId); },
+    appsChanged: function () { renderAll(); if (openId && openId !== "new" && openId !== "spend") openPosition(openId); },
     drawerClosed: function () { openId = null; stopMarketPoll(); stopNationalPoll(); history.replaceState(null, "", "#/positions"); },
     reset: function () { aliases = []; postings = []; spend = []; docs = []; loaded = false; openId = null; picked = {}; live = { data: null, error: null, loading: null }; site = { pages: [], runs: [], loaded: false, busy: false }; stopMarketPoll(); stopNationalPoll(); }
   });
@@ -40,6 +40,7 @@
     renderAll();
     refreshDropdowns(false);
     if (param === "new") newPosition({});
+    else if (param === "spend") openSpend();
     else if (param && RR.state().positionById[param]) openPosition(param);
   }
 
@@ -386,7 +387,8 @@
     loaded = false;
     await Promise.all([load(), RR.reloadPositions()]);
     renderAll();
-    if (openId && openId !== "new") openPosition(openId);
+    if (openId === "spend") openSpend();
+    else if (openId && openId !== "new") openPosition(openId);
   }
 
   function linkBtn(label, onClick) { var b = el("button", "link", label); b.type = "button"; b.addEventListener("click", function (e) { e.preventDefault(); e.stopPropagation(); onClick(); }); return b; }
@@ -917,49 +919,260 @@
     var wrap = el("div", "posting-wrap"); wrap.appendChild(form); wrap.appendChild(spendBlock(po));
     return wrap;
   }
-  function spendBlock(po) {
+  // ---------- Spend ----------
+  // Spend is typed in per posting and period from the channel's own per-job report. A posting's
+  // periods may not overlap, so nothing is counted twice; the reports put a row's spend in the
+  // month its period starts. "Enter spend" opens a month of every paid posting at once; each
+  // posting's own block (in the position drawer) lists, edits and adds any period.
+  var PAID_CHANNELS = ["indeed", "craigslist", "google_ads", "other"];
+  var SPEND_COLS = "id, posting_id, period_start, period_end, spend, views, applies, notes";
+  function money2(n) { return "$" + Number(n || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+  function periodText(s) { return RR.fmtDay(s.period_start) + " – " + RR.fmtDay(s.period_end); }
+  function numOrNull(v) { v = String(v == null ? "" : v).trim(); return v === "" ? null : Number(v); }
+  function spendClash(postingId, start, end, exceptId) {
+    return spend.filter(function (s) { return s.posting_id === postingId && s.id !== exceptId && s.period_start <= end && s.period_end >= start; })[0] || null;
+  }
+  // What is wrong with a spend row before it is saved, or null.
+  function spendProblem(postingId, v, exceptId) {
+    if (!v.period_start || !v.period_end) return "Enter the period's start and end.";
+    if (v.period_end < v.period_start) return "The period ends before it starts.";
+    if (v.spend == null) return "Enter the spend (0 if the posting cost nothing that period).";
+    if (!(v.spend >= 0) || v.spend > 99999999) return "The spend must be an amount in dollars, 0 or more.";
+    if ([v.views, v.applies].some(function (x) { return x != null && !(Number.isInteger(x) && x >= 0); })) return "Views and applies must be whole numbers, 0 or more.";
+    var c = spendClash(postingId, v.period_start, v.period_end, exceptId);
+    if (c) return "This posting already has spend for " + periodText(c) + ", which overlaps. Change that period instead, so the spend is not counted twice.";
+    return null;
+  }
+  async function saveSpend(postingId, v, id) {
+    var payload = { posting_id: postingId, period_start: v.period_start, period_end: v.period_end, spend: v.spend, views: v.views, applies: v.applies };
+    var r = id ? await sb.from("channel_spend").update(payload).eq("id", id).select(SPEND_COLS).single()
+      : await sb.from("channel_spend").insert(payload).select(SPEND_COLS).single();
+    if (!r.error) { spend = spend.filter(function (x) { return x.id !== r.data.id; }); spend.push(r.data); }
+    return r;
+  }
+  async function removeSpend(id) {
+    var r = await sb.from("channel_spend").delete().eq("id", id);
+    if (!r.error) spend = spend.filter(function (x) { return x.id !== id; });
+    return r;
+  }
+  function spendInput(type, value, label, attrs) {
+    var i = el("input"); i.type = type; i.value = value == null ? "" : String(value); i.setAttribute("aria-label", label);
+    if (type === "number") { i.min = "0"; i.inputMode = attrs && attrs.money ? "decimal" : "numeric"; i.step = attrs && attrs.money ? "0.01" : "1"; i.placeholder = attrs && attrs.placeholder || ""; }
+    else i.title = label;
+    return i;
+  }
+  // Period, spend, views and applies inputs in one row, for adding or editing a period.
+  function spendFields(v) {
+    var row = el("div", "row spend-add");
+    var f = {
+      ps: spendInput("date", v.period_start, "Period start"), pe: spendInput("date", v.period_end, "Period end"),
+      sp: spendInput("number", v.spend == null ? null : Number(v.spend).toFixed(2), "Spend", { money: true, placeholder: "Spend $" }),
+      vw: spendInput("number", v.views, "Views", { placeholder: "Views" }), ap: spendInput("number", v.applies, "Applies", { placeholder: "Applies" })
+    };
+    [f.ps, f.pe, f.sp, f.vw, f.ap].forEach(function (x) { row.appendChild(x); });
+    f.row = row;
+    f.values = function () { return { period_start: f.ps.value, period_end: f.pe.value, spend: numOrNull(f.sp.value), views: numOrNull(f.vw.value), applies: numOrNull(f.ap.value) }; };
+    return f;
+  }
+  function spendBlock(po, editId) {
     var box = el("div", "spend");
-    box.appendChild(el("div", "q", "Spend per period (from the channel's own reporting)"));
+    function redraw(id) { var nb = spendBlock(po, id); box.replaceWith(nb); setFoldLine(nb, postingsLine(po.position_id)); }
+    box.appendChild(el("div", "q", "Spend per period (from the channel's own report for this job)"));
     var rows = spend.filter(function (s) { return s.posting_id === po.id; }).sort(function (a, b) { return b.period_start.localeCompare(a.period_start); });
     var tbl = el("table", "mini");
-    var thead = el("thead"); var trh = el("tr"); ["Period", "Spend", "Views", "Applies", ""].forEach(function (h) { trh.appendChild(el("th", null, h)); }); thead.appendChild(trh); tbl.appendChild(thead);
+    var thead = el("thead"); var trh = el("tr"); ["Period", "Spend", "Views", "Applies", ""].forEach(function (h, i) { trh.appendChild(el("th", i >= 1 && i <= 3 ? "num" : null, h)); }); thead.appendChild(trh); tbl.appendChild(thead);
     var tbody = el("tbody");
     if (!rows.length) { var tr0 = el("tr"); var td0 = el("td", "hint", "No spend entered."); td0.colSpan = 5; tr0.appendChild(td0); tbody.appendChild(tr0); }
     rows.forEach(function (s) {
       var tr = el("tr");
-      tr.appendChild(el("td", null, RR.fmtDay(s.period_start) + " – " + RR.fmtDay(s.period_end)));
-      tr.appendChild(el("td", "num", "$" + Number(s.spend).toLocaleString(undefined, { minimumFractionDigits: 2 })));
+      if (s.id === editId) {
+        var td = el("td"); td.colSpan = 5;
+        var f = spendFields(s);
+        var save = el("button", "btn small", "Save"); save.type = "button";
+        save.addEventListener("click", async function () {
+          var v = f.values(), problem = spendProblem(po.id, v, s.id);
+          if (problem) { RR.notice(problem); return; }
+          save.disabled = true;
+          var r = await saveSpend(po.id, v, s.id);
+          save.disabled = false;
+          if (r.error) { RR.notice("Could not save the spend: " + RR.errText(r.error)); return; }
+          redraw(null);
+        });
+        f.row.appendChild(save);
+        f.row.appendChild(linkBtn("Cancel", function () { redraw(null); }));
+        td.appendChild(f.row); tr.appendChild(td); tbody.appendChild(tr);
+        return;
+      }
+      tr.appendChild(el("td", null, periodText(s)));
+      tr.appendChild(el("td", "num", money2(s.spend)));
       tr.appendChild(el("td", "num", s.views == null ? "—" : Number(s.views).toLocaleString()));
       tr.appendChild(el("td", "num", s.applies == null ? "—" : Number(s.applies).toLocaleString()));
-      var td = el("td"); td.appendChild(linkBtn("Remove", async function () {
-        var r = await sb.from("channel_spend").delete().eq("id", s.id);
+      var tdA = el("td", "acts");
+      tdA.appendChild(linkBtn("Edit", function () { redraw(s.id); }));
+      tdA.appendChild(linkBtn("Remove", async function () {
+        if (!confirm("Remove the spend for " + periodText(s) + " (" + money2(s.spend) + ")?")) return;
+        var r = await removeSpend(s.id);
         if (r.error) { RR.notice("Could not remove: " + RR.errText(r.error)); return; }
-        spend = spend.filter(function (x) { return x.id !== s.id; }); var nb = spendBlock(po); box.replaceWith(nb); setFoldLine(nb, postingsLine(po.position_id));
-      })); tr.appendChild(td);
+        redraw(null);
+      }));
+      tr.appendChild(tdA);
       tbody.appendChild(tr);
     });
     tbl.appendChild(tbody); box.appendChild(tbl);
     // Add a period: defaults to last month.
     var now = new Date(); var first = new Date(now.getFullYear(), now.getMonth() - 1, 1); var last = new Date(now.getFullYear(), now.getMonth(), 0);
-    var row = el("div", "row spend-add");
-    var ps = el("input"); ps.type = "date"; ps.value = RR.ymd(first); ps.title = "Period start"; ps.setAttribute("aria-label", "Period start");
-    var pe = el("input"); pe.type = "date"; pe.value = RR.ymd(last); pe.title = "Period end"; pe.setAttribute("aria-label", "Period end");
-    var sp = el("input"); sp.type = "number"; sp.step = "0.01"; sp.min = "0"; sp.placeholder = "Spend $"; sp.setAttribute("aria-label", "Spend");
-    var vw = el("input"); vw.type = "number"; vw.min = "0"; vw.placeholder = "Views"; vw.setAttribute("aria-label", "Views");
-    var ap = el("input"); ap.type = "number"; ap.min = "0"; ap.placeholder = "Applies"; ap.setAttribute("aria-label", "Applies");
+    var add = spendFields({ period_start: RR.ymd(first), period_end: RR.ymd(last) });
     var btn = el("button", "btn small", "Add"); btn.type = "button";
     btn.addEventListener("click", async function () {
-      if (!ps.value || !pe.value || sp.value === "") { RR.notice("Enter the period and the spend."); return; }
+      var v = add.values(), problem = spendProblem(po.id, v, null);
+      if (problem) { RR.notice(problem); return; }
       btn.disabled = true;
-      var payload = { posting_id: po.id, period_start: ps.value, period_end: pe.value, spend: Number(sp.value), views: vw.value === "" ? null : Number(vw.value), applies: ap.value === "" ? null : Number(ap.value) };
-      var r = await sb.from("channel_spend").insert(payload).select("id, posting_id, period_start, period_end, spend, views, applies, notes").single();
+      var r = await saveSpend(po.id, v, null);
       btn.disabled = false;
       if (r.error) { RR.notice("Could not add spend: " + RR.errText(r.error)); return; }
-      spend.push(r.data); var nb = spendBlock(po); box.replaceWith(nb); setFoldLine(nb, postingsLine(po.position_id));
+      redraw(null);
     });
-    [ps, pe, sp, vw, ap, btn].forEach(function (x) { row.appendChild(x); });
-    box.appendChild(row);
+    add.row.appendChild(btn);
+    box.appendChild(add.row);
+    var hint = el("div", "hint", "To enter a month for every posting at once, use ");
+    hint.appendChild(linkBtn("Enter spend", function () { openSpend(); }));
+    hint.appendChild(document.createTextNode(" above the positions list."));
+    box.appendChild(hint);
     return box;
+  }
+
+  // ---------- Spend for a month, every paid posting at once ----------
+  var spendMonth = null;        // "YYYY-MM" shown in the spend drawer
+  function pad2(n) { return (n < 10 ? "0" : "") + n; }
+  function shiftMonth(ym, d) { var dt = new Date(+ym.slice(0, 4), +ym.slice(5, 7) - 1 + d, 1); return dt.getFullYear() + "-" + pad2(dt.getMonth() + 1); }
+  function monthBounds(ym) { var y = +ym.slice(0, 4), m = +ym.slice(5, 7); return { start: ym + "-01", end: ym + "-" + pad2(new Date(y, m, 0).getDate()) }; }
+  function monthName(ym) { return new Date(+ym.slice(0, 4), +ym.slice(5, 7) - 1, 1).toLocaleDateString(undefined, { month: "long", year: "numeric" }); }
+  function openSpend(ym) {
+    if (!RR.state().staff) return;
+    var thisMonth = RR.ymd(new Date()).slice(0, 7);
+    spendMonth = ym || spendMonth || shiftMonth(thisMonth, -1);
+    openId = "spend";
+    history.replaceState(null, "", "#/positions/spend");
+    document.querySelectorAll("#posRows tr.selected").forEach(function (tr) { tr.classList.remove("selected"); });
+    RR.showDrawer("Enter spend", "One month at a time, from each channel's own report per job", drawSpendMonth);
+  }
+  function drawSpendMonth(body) {
+    body.innerHTML = "";
+    var st = RR.state(), ym = spendMonth, b = monthBounds(ym), thisMonth = RR.ymd(new Date()).slice(0, 7);
+    var dirty = false;
+    function go(d) {
+      if (dirty && !confirm("Leave " + monthName(ym) + " without saving the figures you typed?")) return;
+      spendMonth = shiftMonth(ym, d); drawSpendMonth(body);
+    }
+    var nav = el("div", "row spend-month");
+    var prev = el("button", "btn small", "‹ Previous"); prev.type = "button"; prev.addEventListener("click", function () { go(-1); });
+    var next = el("button", "btn small", "Next ›"); next.type = "button"; next.disabled = ym >= thisMonth; next.addEventListener("click", function () { go(1); });
+    nav.appendChild(prev); nav.appendChild(el("h3", null, monthName(ym))); nav.appendChild(next);
+    body.appendChild(nav);
+
+    var live = postings.filter(function (po) { return PAID_CHANNELS.indexOf(po.channel) >= 0 && po.posted_at <= b.end && (!po.ended_at || po.ended_at >= b.start); });
+    function pos(po) { return st.positionById[po.position_id] || { title: "(unknown position)", location: "" }; }
+    live.sort(function (x, y) { var a = pos(x), c = pos(y); return a.location.localeCompare(c.location) || a.title.localeCompare(c.title) || x.channel.localeCompare(y.channel) || x.posted_at.localeCompare(y.posted_at); });
+
+    body.appendChild(el("p", "hint", "Paid postings (Indeed, Craigslist, Google Ads, Other) that were up during " + monthName(ym) + ". Type each job's spend, and views and applies if the report shows them, then Save. Clearing a row's figures removes them. rexius.com and referral postings cost nothing and are left out."));
+
+    var lines = [];
+    if (!live.length) body.appendChild(el("div", "hint", "No paid postings were up during " + monthName(ym) + ". Add one below if a job was advertised."));
+    else {
+      var tbl = el("table", "mini spend-grid");
+      var thead = el("thead"), trh = el("tr");
+      ["Position", "Spend $", "Views", "Applies"].forEach(function (h, i) { trh.appendChild(el("th", i ? "num" : null, h)); });
+      thead.appendChild(trh); tbl.appendChild(thead);
+      var tbody = el("tbody");
+      live.forEach(function (po) {
+        var p = pos(po), tr = el("tr");
+        var td = el("td");
+        if (st.positionById[po.position_id]) td.appendChild(linkBtn(p.title, function () { if (!dirty || confirm("Leave without saving the figures you typed?")) openPosition(p.id); }));
+        else td.appendChild(document.createTextNode(p.title));
+        td.appendChild(el("div", "meta", [p.location, CHANNEL_LABEL[po.channel] || po.channel, "posted " + RR.fmtDay(po.posted_at) + (po.ended_at ? ", ended " + RR.fmtDay(po.ended_at) : "")].filter(Boolean).join(" · ")));
+        tr.appendChild(td);
+        var exact = spend.filter(function (s) { return s.posting_id === po.id && s.period_start === b.start && s.period_end === b.end; })[0] || null;
+        var other = spend.filter(function (s) { return s.posting_id === po.id && s !== exact && s.period_start <= b.end && s.period_end >= b.start; });
+        if (other.length) {
+          var tdo = el("td", "meta"); tdo.colSpan = 3;
+          tdo.appendChild(document.createTextNode("Entered for " + other.map(function (s) { return periodText(s) + ": " + money2(s.spend); }).join("; ") + ", which overlaps this month. Change it on the position. "));
+          tr.appendChild(tdo); tbody.appendChild(tr);
+          return;
+        }
+        var sp = spendInput("number", exact ? Number(exact.spend).toFixed(2) : null, "Spend for " + p.title + " on " + (CHANNEL_LABEL[po.channel] || po.channel), { money: true });
+        var vw = spendInput("number", exact && exact.views, "Views");
+        var ap = spendInput("number", exact && exact.applies, "Applies");
+        [sp, vw, ap].forEach(function (i) { var c = el("td", "num"); c.appendChild(i); tr.appendChild(c); i.addEventListener("input", function () { dirty = true; }); });
+        lines.push({ po: po, p: p, exact: exact, sp: sp, vw: vw, ap: ap });
+        tbody.appendChild(tr);
+      });
+      tbl.appendChild(tbody);
+      body.appendChild(tbl);
+    }
+
+    var total = spend.filter(function (s) { return s.period_start >= b.start && s.period_start <= b.end; }).reduce(function (t, s) { return t + Number(s.spend || 0); }, 0);
+    var totalLine = el("p", "meta", "Entered for " + monthName(ym) + " so far: " + money2(total) + " (counted in the month each period starts).");
+    if (lines.length) {
+      var btns = el("div", "row spend-save");
+      var save = el("button", "btn primary small", "Save " + monthName(ym)); save.type = "button";
+      var status = el("span", "saving");
+      btns.appendChild(save); btns.appendChild(status);
+      body.appendChild(btns);
+      save.addEventListener("click", async function () {
+        var writes = [], removals = [], problems = [];
+        lines.forEach(function (l) {
+          var v = { period_start: b.start, period_end: b.end, spend: numOrNull(l.sp.value), views: numOrNull(l.vw.value), applies: numOrNull(l.ap.value) };
+          var empty = v.spend == null && v.views == null && v.applies == null;
+          if (empty) { if (l.exact) removals.push(l); return; }
+          if (l.exact && l.exact.spend != null && Number(l.exact.spend) === v.spend && l.exact.views === v.views && l.exact.applies === v.applies) return;
+          var problem = spendProblem(l.po.id, v, l.exact ? l.exact.id : null);
+          if (problem) problems.push(l.p.title + " (" + (CHANNEL_LABEL[l.po.channel] || l.po.channel) + "): " + problem);
+          else writes.push({ l: l, v: v });
+        });
+        if (problems.length) { RR.notice(problems[0] + (problems.length > 1 ? " (and " + (problems.length - 1) + " more)" : "")); return; }
+        if (!writes.length && !removals.length) { status.textContent = "Nothing changed."; return; }
+        if (removals.length && !confirm("Remove the " + monthName(ym) + " spend for " + removals.map(function (l) { return l.p.title + " (" + (CHANNEL_LABEL[l.po.channel] || l.po.channel) + ")"; }).join(", ") + "?")) return;
+        save.disabled = true; status.textContent = "Saving…";
+        var failed = null, saved = 0, removed = 0;
+        for (var i = 0; i < writes.length; i++) {
+          var r = await saveSpend(writes[i].l.po.id, writes[i].v, writes[i].l.exact ? writes[i].l.exact.id : null);
+          if (r.error) { failed = failed || writes[i].l.p.title + ": " + RR.errText(r.error); } else saved++;
+        }
+        for (var j = 0; j < removals.length; j++) {
+          var rr = await removeSpend(removals[j].exact.id);
+          if (rr.error) { failed = failed || removals[j].p.title + ": " + RR.errText(rr.error); } else removed++;
+        }
+        drawSpendMonth(body);
+        var done = [saved ? saved + " saved" : "", removed ? removed + " removed" : ""].filter(Boolean).join(", ");
+        RR.notice(failed ? "Some figures were not saved. " + failed + (done ? " (" + done + ")" : "") : monthName(ym) + ": " + done + ".");
+      });
+    }
+    body.appendChild(totalLine);
+
+    // A paid job that is missing here has no posting yet: add one without leaving the drawer.
+    var more = el("details", "spend-addpost");
+    more.appendChild(el("summary", null, "A job is missing: add a posting"));
+    var row = el("div", "row");
+    var ps = positionSelectAt("");
+    var ch = el("select"); ch.setAttribute("aria-label", "Channel");
+    PAID_CHANNELS.forEach(function (k) { var o = el("option", null, CHANNEL_LABEL[k]); o.value = k; ch.appendChild(o); });
+    var pd = spendInput("date", b.start, "Posted on");
+    var add = el("button", "btn small", "Add posting"); add.type = "button";
+    add.addEventListener("click", async function () {
+      if (!ps.value) { RR.notice("Pick a position first."); return; }
+      if (!pd.value) { RR.notice("Enter the date it was posted."); return; }
+      add.disabled = true;
+      var r = await sb.from("postings").insert({ position_id: ps.value, channel: ch.value, posted_at: pd.value }).select("id, position_id, channel, url, utm_source, utm_campaign, posted_at, ended_at, notes").single();
+      add.disabled = false;
+      if (r.error) { RR.notice("Could not add the posting: " + RR.errText(r.error)); return; }
+      postings.unshift(r.data);
+      if (r.data.posted_at > b.end) RR.notice("Added. It was posted after " + monthName(ym) + ", so it shows in a later month.");
+      drawSpendMonth(body);
+    });
+    [ps, ch, pd, add].forEach(function (x) { row.appendChild(x); });
+    more.appendChild(row);
+    more.appendChild(el("div", "hint", "Add the job's address and end date on the position, under Postings and spend."));
+    body.appendChild(more);
   }
 
   // ---------- Openings ----------
@@ -1639,6 +1852,7 @@
   $("posStatus").addEventListener("change", function () { filters.status = this.value; renderTable(statsByPosition()); });
   $("posLoc").addEventListener("change", function () { filters.loc = this.value; renderTable(statsByPosition()); });
   $("posAddBtn").addEventListener("click", function () { newPosition({}); });
+  $("posSpendBtn").addEventListener("click", function () { openSpend(); });
   $("posSelAll").addEventListener("change", function () {
     var on = this.checked;
     picked = {};
