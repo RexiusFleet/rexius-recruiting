@@ -23,7 +23,7 @@
   var PH = /\{([a-z_]+)\}/gi;
 
   async function loadTemplates() {
-    var r = await sb.from("documents").select("id, title, body").eq("kind", "template").not("body", "is", null).order("title");
+    var r = await sb.from("documents").select("id, title, body").eq("kind", "template").not("body", "is", null).is("retired_at", null).order("title");
     if (r.error) return { error: r.error, rows: [] };
     return { rows: (r.data || []).filter(function (d) { return d.body && d.body.trim(); }) };
   }
