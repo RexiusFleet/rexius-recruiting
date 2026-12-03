@@ -1383,12 +1383,15 @@
     var cancel = el("button", "btn small", "Cancel"); cancel.type = "button";
     var btn = el("button", "btn small primary", "Log contact"); btn.type = "submit";
     acts.appendChild(cancel); acts.appendChild(btn); form.appendChild(acts);
+    // Start from a message template (contact-templates.js); its id goes in template_key.
+    var tmpl = window.RR && RR.contactTemplates ? RR.contactTemplates.attach(form, { app: a, myName: profile && profile.name, summary: sum, kind: kind }) : null;
     function localStamp(d) { var p = function (n) { return String(n).padStart(2, "0"); }; return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate()) + "T" + p(d.getHours()) + ":" + p(d.getMinutes()); }
     function fold(show) {
       form.hidden = !show; open.hidden = show; werr.textContent = "";
       // max is the end of today so a form left open a while is not refused by its own limit; the
       // check on save (and the database) catch a later time today.
-      if (show) { var now = localStamp(new Date()); when.value = now; when.max = now.slice(0, 10) + "T23:59"; sum.focus(); }
+      if (show) { var now = localStamp(new Date()); when.value = now; when.max = now.slice(0, 10) + "T23:59"; sum.focus(); if (tmpl) tmpl.opened(); }
+      else if (tmpl) tmpl.reset();
     }
     open.addEventListener("click", function () { fold(true); });
     cancel.addEventListener("click", function () { sum.value = ""; fold(false); });
@@ -1401,7 +1404,7 @@
       if (isNaN(at)) { werr.textContent = "Enter the date and time of the contact."; return; }
       if (at - Date.now() > 5 * 60 * 1000) { werr.textContent = "A contact cannot be in the future."; return; }
       btn.disabled = true;
-      var res = await sb.from("contacts").insert({ application_id: a.id, kind: kind.value, direction: dir.value, summary: summary, at: at.toISOString(), by_user_id: session.user.id, by_name: profile.name }).select("id, kind, direction, summary, by_name, at, logged_at");
+      var res = await sb.from("contacts").insert({ application_id: a.id, kind: kind.value, direction: dir.value, summary: summary, template_key: tmpl ? tmpl.templateKey() : null, at: at.toISOString(), by_user_id: session.user.id, by_name: profile.name }).select("id, kind, direction, summary, by_name, at, logged_at");
       btn.disabled = false;
       if (res.error) { notice("Could not log the contact: " + errText(res.error)); return; }
       sum.value = ""; fold(false);
