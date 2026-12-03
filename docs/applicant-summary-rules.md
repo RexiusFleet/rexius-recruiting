@@ -149,6 +149,13 @@ English. Nothing is sent to the applicant: the translation appears in the drawer
 email or text, and the message is not stored (only the cost is logged). Read the translation
 over before sending it, and log the contact as usual.
 
+**Log a contact → Start from a template** fills a message template from the Documents page with
+the applicant's first name, position and location. Its **Translate to Spanish** sends the
+template's own text, with the placeholders such as {first_name} still in braces, never the filled
+message, so the applicant's name and details do not go to Claude; the tracker fills them in
+afterwards. If the translation changes a placeholder, the tracker says so; check the message
+before sending it.
+
 ## Where the data goes
 
 The request goes to Anthropic's Claude API under Rexius' own Claude Console organization, in the

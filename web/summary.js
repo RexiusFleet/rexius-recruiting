@@ -259,6 +259,14 @@
     sec.appendChild(det);
   }
 
+  // Translate text for another part of the tracker (contact-templates.js). Resolves to
+  // { translation, cost } or { error }. Usage is logged by the function like any translation.
+  async function translateText(appId, direction, text) {
+    var r = await invoke({ action: "translate", application_id: appId, direction: direction, text: String(text || "").slice(0, 4000) });
+    if (r.error || !r.payload || !r.payload.translation) return { error: (r.payload && r.payload.error) || RR.errText(r.error) || "no answer" };
+    return { translation: r.payload.translation, cost: money(r.payload.cost_usd) };
+  }
+
   // ---------- Managers: the English translation they may read ----------
   function managerTranslation(sec, items) {
     sec.appendChild(el("div", "hint", "Translated by Claude from the applicant's own answers; the original is under each one."));
@@ -343,5 +351,5 @@
     }
   }
 
-  RR.summary = { render: render, translator: translator, managerTranslation: managerTranslation, latestTranslations: latestTranslations, bulk: bulk, stop: stopPoll };
+  RR.summary = { render: render, translator: translator, translateText: translateText, managerTranslation: managerTranslation, latestTranslations: latestTranslations, bulk: bulk, stop: stopPoll };
 })();

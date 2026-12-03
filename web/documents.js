@@ -155,8 +155,10 @@
     function syncMode() {
       mode = modeSel.value; lf.hidden = mode !== "file"; lb.hidden = mode !== "text";
       var isDesc = kind.value === "description";
-      bodyTa.placeholder = isDesc ? "Paste the job description: duties, requirements, licences, schedule, pay…" : "Hi {name}, thanks for applying to Rexius…";
-      textHint.textContent = wasFile && mode === "text" ? "Saving removes the current file (" + RR.fileName(d.storage_path) + "). Download it first if you want to keep it." : "";
+      bodyTa.placeholder = isDesc ? "Paste the job description: duties, requirements, licences, schedule, pay…" : "Hi {first_name}, thanks for applying for {position} at Rexius…";
+      textHint.textContent = wasFile && mode === "text" ? "Saving removes the current file (" + RR.fileName(d.storage_path) + "). Download it first if you want to keep it."
+        : kind.value === "template" ? "Use it from an application’s contact log (Log a contact → Start from a template). These fill in there: {first_name}, {name}, {position}, {location}, {my_name}."
+        : "";
       textHint.hidden = !textHint.textContent;
       descHint.textContent = isDesc && mode === "file"
         ? "Applicant summaries and market checks can’t read a file. Paste the description’s text instead (Type or paste the text) so they can use it."
