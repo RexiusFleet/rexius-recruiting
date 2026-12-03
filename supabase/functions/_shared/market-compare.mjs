@@ -176,7 +176,9 @@ export function comparePay(position, postings, rexius) {
     tops_counted: time ? time.tops_counted : 0,
     tops_above: time ? time.tops_above : null,
     starts_above: time ? time.starts_above : null,
-    below_market: time ? time.below_market : null,
+    // The stored flag: the time-based verdict, or per mile when there is none (only per-mile pay
+    // found, or no Rexius range). The tracker words the two together ("Mixed" when they disagree).
+    below_market: time && time.below_market != null ? time.below_market : mile ? mile.below_market : null,
     per_mile: mile,
   };
 }

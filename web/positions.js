@@ -866,7 +866,14 @@
   function setFoldMeta(box, latest, running, outcome) {
     setFoldLine(box,
       !latest ? "Not run yet" : running ? "Running… started " + RR.relTime(new Date(latest.ran_at)) : "Last run " + RR.fmtDateTime(new Date(latest.ran_at)) + " · " + outcome,
-      latest && !running && latest.below_market ? "Below market" : null);
+      latest && !running ? runFlag(latest) : null);
+  }
+  // The flag a run raises: for market checks since 2026-12-03 the verdict ("Below market" or
+  // "Mixed", which weighs per-mile pay too); for earlier runs and national checks, below_market.
+  function runFlag(c) {
+    var pm = RR.marketReport && RR.marketReport.payModel ? RR.marketReport.payModel(c) : null;
+    if (pm) return pm.verdict.tone === "warn" ? pm.verdict.chip : null;
+    return c.below_market ? "Below market" : null;
   }
   // Postings' closed line: the channels, whether they are still up and, for staff, the spend.
   function postingsLine(positionId) {
@@ -1786,7 +1793,7 @@
     // Since 2026-12-03 a posting carries its own pay[]; earlier runs count the pay table's rows.
     var n = isNew ? (c.postings || []).filter(function (x) { return (x.pay || []).length; }).length : (c.pay_ranges || []).length;
     var others = cmp && (cmp.market_low_median != null || cmp.market_high_median != null) ? (cmp.basis === "alike" ? " · alike jobs " : " · others ") + rangeText(cmp.market_low_median, cmp.market_high_median, cmp.unit) : "";
-    return m + " posting" + (m === 1 ? "" : "s") + (v ? " (" + v.alike + " alike)" : "") + ", " + n + " with pay" + others + (c.below_market && !noFlag ? " · below market" : "") + (gaps ? " · " + gaps + " benefit gap" + (gaps === 1 ? "" : "s") : "");
+    return m + " posting" + (m === 1 ? "" : "s") + (v ? " (" + v.alike + " alike)" : "") + ", " + n + " with pay" + others + (runFlag(c) && !noFlag ? " · " + runFlag(c).toLowerCase() : "") + (gaps ? " · " + gaps + " benefit gap" + (gaps === 1 ? "" : "s") : "");
   }
   function renderRun(c, p, isLatest) {
     var st = RR.state();
@@ -1802,7 +1809,8 @@
     }
     if (c.summary == null) { wrap.appendChild(el("div", "notice-inline", "The run did not finish (the function was interrupted). Run it again.")); return wrap; }
     var MR = RR.marketReport || null, pm = MR && MR.payModel ? MR.payModel(c) : null;
-    if (c.below_market) { var b = el("div", "notice-inline"); b.appendChild(el("span", "tag", "Below market")); b.appendChild(document.createTextNode(pm ? pm.verdict.text : "The top of the advertised range is below the median low end others advertise.")); wrap.appendChild(b); }
+    var flag = runFlag(c);
+    if (flag) { var b = el("div", "notice-inline"); b.appendChild(el("span", "tag", flag)); b.appendChild(document.createTextNode(pm ? pm.verdict.text : "The top of the advertised range is below the median low end others advertise.")); wrap.appendChild(b); }
     wrap.appendChild(el("p", "market-summary", c.summary));
     var cmp = c.comparison;
     if (pm) {
@@ -1810,7 +1818,7 @@
       wrap.appendChild(el("div", "meta", (pm.others ? pm.othersLabel + " " + pm.others + " (" + pm.othersSub.charAt(0).toLowerCase() + pm.othersSub.slice(1) + ")" : "No posting found shows pay by the hour, week or year") +
         (cmp.position_min != null || cmp.position_max != null ? " · Rexius advertises " + rangeText(cmp.position_min, cmp.position_max, cmp.unit) : " · no Rexius range set")));
       pm.lines.forEach(function (l) { wrap.appendChild(el("div", "meta", l)); });
-      if (!c.below_market) wrap.appendChild(el("div", "hint", pm.verdict.text));
+      if (!flag) wrap.appendChild(el("div", "hint", pm.verdict.text));
     } else if (cmp && cmp.market_low_median != null) {
       wrap.appendChild(el("div", "meta", "Others advertise " + rangeText(cmp.market_low_median, cmp.market_high_median, cmp.unit) + " (medians of " + cmp.ranges_compared + " range" + (cmp.ranges_compared === 1 ? "" : "s") + ")" +
         (cmp.position_min != null || cmp.position_max != null ? " · Rexius advertises " + rangeText(cmp.position_min, cmp.position_max, cmp.unit) : " · no Rexius range set")));

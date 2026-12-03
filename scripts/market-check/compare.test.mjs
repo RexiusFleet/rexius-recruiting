@@ -111,6 +111,23 @@ test("comparePay: nothing to compare", () => {
   assert.equal(c.below_market, null);
 });
 
+test("comparePay: per-mile pay alone still gives a verdict", () => {
+  const postings = [
+    { employer: "System Transport", alike: "similar", pay: cleanPay([{ min: 0.68, max: 0.72, unit: "mile" }]) },
+    { employer: "Dunn Transport", alike: "different", pay: cleanPay([{ min: 1400, max: 1900, unit: "week" }]) },
+  ];
+  const rexius = { pay: cleanPay([{ min: 0.61, max: 0.61, unit: "mile" }]) };
+  const c = comparePay({ pay_min: null, pay_max: 82000, pay_unit: "year" }, postings, rexius);
+  assert.equal(c.basis, "all");                // the only weekly pay is a different job
+  assert.equal(c.per_mile.below_market, true);
+  assert.equal(c.below_market, true);          // no time-based verdict, so per mile decides
+  const t = comparePay({ pay_min: null, pay_max: 82000, pay_unit: "year" },
+    [...postings, { employer: "Trans-System", alike: "similar", pay: cleanPay([{ min: 900, max: 1300, unit: "week" }]) }], rexius);
+  assert.equal(t.basis, "alike");
+  assert.equal(t.below_market, false);         // by the year Rexius is above; per mile below ("Mixed" in the tracker)
+  assert.equal(t.per_mile.below_market, true);
+});
+
 test("appearsIn: a figure is only kept when Rexius' posting says it", () => {
   const text = "Pay: Up to $82,000 annually. $1,200+ a week. Rate of Pay $.61 per mile. Wait rate $26.75 per hour.";
   assert.ok(appearsIn(text, 82000));
