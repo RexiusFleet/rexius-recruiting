@@ -290,6 +290,25 @@ table.mini th:first-child, table.mini td:first-child { padding-left: 0; }
 .market-benefits-run { display: grid; gap: 6px; }
 .market-share { align-items: center; gap: 10px; margin-top: 2px; }
 .spend-add input { padding: var(--field-pad-sm); border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--paper); color: var(--ink); width: auto; flex: 1; min-width: 70px; }
+.spend-add, .spend-save { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin: 6px 0; }
+.spend-add .btn { flex: 0 0 auto; }
+.spend-add input[type=date], .spend-addpost input[type=date] { flex: 0 1 140px; min-width: 130px; }
+.spend .acts { white-space: nowrap; text-align: right; }
+.spend .acts .link + .link { margin-left: 10px; }
+.spend-month { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; flex-wrap: nowrap; }
+.spend-month h3 { margin: 0; flex: 1; text-align: center; }
+.spend-grid { width: 100%; }
+.spend-grid td { vertical-align: top; }
+.spend-grid td.num { width: 88px; }
+.spend-grid input { width: 100%; min-width: 0; padding: var(--field-pad-sm); border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--paper); color: var(--ink); text-align: right; }
+.spend-grid input::-webkit-outer-spin-button, .spend-grid input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+.spend-grid input[type=number] { -moz-appearance: textfield; appearance: textfield; }
+.spend-addpost select, .spend-addpost input { padding: var(--field-pad-sm); border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--paper); color: var(--ink); }
+.spend-addpost select:first-child { flex: 1 1 200px; min-width: 0; }
+.spend-addpost { margin-top: 12px; }
+@media (max-width: 640px) { .spend-grid td.num { width: 66px; } .spend-grid td.num:nth-child(2) { width: 80px; } .spend-grid input { padding: 4px; font-size: var(--fs-sm); } }
+.spend-addpost > summary { cursor: pointer; font-size: var(--fs-sm); }
+.spend-addpost .row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 6px 0; }
 .review .row .check { flex: 0 0 auto; margin-top: 18px; }
 .review .saving { margin-left: 4px; }
 /* Phase 9b: applicant summary, translations and the reply translator (summary.js) */
