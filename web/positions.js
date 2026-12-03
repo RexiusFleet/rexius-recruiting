@@ -22,7 +22,11 @@
   var aliases = [], postings = [], spend = [], docs = [];
   var loaded = false, loading = null;
   var openId = null;            // position id in the drawer, "new" for the add form
-  var filters = { q: "", status: "open", loc: "" };
+  // count: "opening" counts each position's applicants from its latest opening on, "all" since
+  // records start; remembered per browser.
+  var COUNT_PREF = "rr.positionsCount";
+  var filters = { q: "", status: "open", loc: "", count: readCountPref() };
+  function readCountPref() { try { return localStorage.getItem(COUNT_PREF) === "all" ? "all" : "opening"; } catch (e) { return "opening"; } }
   var picked = {};              // position id -> true: rows ticked for a bulk status change (staff)
 
   RR.registerPage("positions", {
@@ -71,11 +75,23 @@
 
   // ---------- Derived data ----------
   function funnelStages() { return RR.state().stages.filter(function (s) { return !s.is_terminal || s.is_hired; }); }
-  function statsByPosition() {
+  // Applicants an opening counts: submitted on or after the day it opened and before the next
+  // opening started (as in the Openings table and report_time_to_fill).
+  function openingWindow(p, o) {
+    var i = p.openings.indexOf(o), newer = i > 0 ? p.openings[i - 1] : null;
+    return { from: o.opened_at, to: newer ? newer.opened_at : null };
+  }
+  function inWindow(a, w) { return a.dateKey >= w.from && (!w.to || a.dateKey < w.to); }
+  function inLatestOpening(a, p) { return !!(p && p.lastOpening) && a.dateKey >= p.lastOpening.opened_at; }
+  // Applicant counts and furthest-stage funnel per position. keep(a, p) picks the applications;
+  // by default the list's choice (latest opening or all time).
+  function statsByPosition(keep) {
     var st = RR.state(), m = {};
     var fs = funnelStages();
+    if (keep === undefined) keep = filters.count === "opening" ? inLatestOpening : null;
     st.apps.forEach(function (a) {
       if (!a.positionId) return;
+      if (keep && !keep(a, st.positionById[a.positionId])) return;
       var s = m[a.positionId];
       if (!s) { s = m[a.positionId] = { count: 0, last: null, funnel: {} }; fs.forEach(function (f) { s.funnel[f.id] = 0; }); }
       s.count++;
@@ -501,11 +517,15 @@
       var tdO = el("td", "col-open date", lo ? RR.fmtDay(lo.opened_at) : "—");
       if (lo) tdO.title = (lo.closed_at ? "Closed " + RR.fmtDay(lo.closed_at) : "Open now") + (p.openings.length > 1 ? " · " + p.openings.length + " openings" : "");
       tr.appendChild(tdO);
-      var tdN = el("td", "num", s ? s.count.toLocaleString() : "0"); if (s && s.last) tdN.title = "Latest " + RR.fmtDate(s.last); tr.appendChild(tdN);
+      var noOpening = filters.count === "opening" && !lo;
+      var tdN = el("td", "num", noOpening ? "—" : s ? s.count.toLocaleString() : "0");
+      tdN.title = noOpening ? "No opening recorded" : (filters.count === "opening" ? "Since this opening started on " + RR.fmtDay(lo.opened_at) : "Since records start") + (s && s.last ? " · latest " + RR.fmtDate(s.last) : "");
+      tr.appendChild(tdN);
       var tdF = el("td", "col-funnel"); tdF.appendChild(funnelCells(s)); tr.appendChild(tdF);
       RR.rowOpens(tr, function () { openPosition(p.id); }, "Open " + p.title + ", " + p.location);
       tbody.appendChild(tr);
     });
+    var th = $("posCountTh"); if (th) th.title = filters.count === "opening" ? "Applicants since each position's latest opening started" : "Applicants since records start";
     renderBulk(rows);
   }
   function statusPill(status) { var sp = el("span", "status-pill st-" + status, STATUS_LABEL[status] || status); return sp; }
@@ -654,7 +674,7 @@
     openId = id;
     history.replaceState(null, "", "#/positions/" + id);
     document.querySelectorAll("#posRows tr").forEach(function (tr) { tr.classList.toggle("selected", tr.dataset.id === id); });
-    var stats = statsByPosition()[id];
+    var stats = statsByPosition(null)[id];   // all time, whatever the list counts
     RR.showDrawer(p.title, p.location + " · " + (STATUS_LABEL[p.status] || p.status) + (stats ? " · " + stats.count.toLocaleString() + " applicant" + (stats.count === 1 ? "" : "s") : " · no applicants"), function (body) {
       var sec;
       // Details (edit for staff, read for managers)
@@ -674,7 +694,7 @@
       renderPayHistory(sec, p);
       // Funnel
       sec = RR.section(body, "Funnel (furthest stage reached)");
-      sec.appendChild(funnelBars(stats));
+      renderFunnel(sec, p);
       // Aliases, folded: the closed line counts them
       sec = foldSection(body, "Also matches (aliases)", "aliases", p.id);
       renderAliases(sec, p);
@@ -859,11 +879,38 @@
     renderAll();
   }
 
-  function funnelBars(stats) {
+  // The drawer's funnel for one opening or all time, with a picker; starts on the list's choice.
+  function renderFunnel(sec, p) {
+    var box = el("div", "funnel-pick"); sec.appendChild(box);
+    var sel = null;
+    if (p.openings.length) {
+      sel = el("select"); sel.setAttribute("aria-label", "Count applicants for");
+      p.openings.forEach(function (o, i) {
+        var t = (i === 0 ? "Latest opening, " : "Opening, ") + RR.fmtDay(o.opened_at) + (o.closed_at ? " – " + RR.fmtDay(o.closed_at) : " (open now)");
+        var opt = el("option", null, t); opt.value = o.id; sel.appendChild(opt);
+      });
+      var all = el("option", null, "All time"); all.value = ""; sel.appendChild(all);
+      sel.value = filters.count === "opening" ? p.openings[0].id : "";
+      box.appendChild(sel);
+    }
+    var bars = el("div"); box.appendChild(bars);
+    var note = el("div", "hint"); box.appendChild(note);
+    function draw() {
+      var o = sel && sel.value ? p.openings.filter(function (x) { return x.id === sel.value; })[0] : null;
+      var w = o ? openingWindow(p, o) : null;
+      var stats = statsByPosition(w ? function (a) { return inWindow(a, w); } : null)[p.id];
+      bars.innerHTML = ""; bars.appendChild(funnelBars(stats, !!o));
+      note.textContent = o ? "Applicants from " + RR.fmtDay(w.from) + (w.to ? " until the next opening on " + RR.fmtDay(w.to) : " on") + "." : "";
+      note.hidden = !o;
+    }
+    if (sel) sel.addEventListener("change", draw);
+    draw();
+  }
+  function funnelBars(stats, forOpening) {
     var wrap = el("div", "bars");
     var fs = funnelStages();
     var base = stats ? stats.count : 0;
-    if (!base) { wrap.appendChild(el("div", "hint", "No applications linked to this position.")); return wrap; }
+    if (!base) { wrap.appendChild(el("div", "hint", forOpening ? "No applications in this opening." : "No applications linked to this position.")); return wrap; }
     fs.forEach(function (s) {
       var n = stats.funnel[s.id];
       var row = el("div", "barrow");
@@ -1910,6 +1957,12 @@
   $("posQ").addEventListener("input", function () { filters.q = this.value; renderTable(statsByPosition()); });
   $("posStatus").addEventListener("change", function () { filters.status = this.value; renderTable(statsByPosition()); });
   $("posLoc").addEventListener("change", function () { filters.loc = this.value; renderTable(statsByPosition()); });
+  $("posCount").value = filters.count;
+  $("posCount").addEventListener("change", function () {
+    filters.count = this.value === "all" ? "all" : "opening";
+    try { localStorage.setItem(COUNT_PREF, filters.count); } catch (e) { /* the choice just is not remembered */ }
+    renderTable(statsByPosition());
+  });
   $("posAddBtn").addEventListener("click", function () { newPosition({}); });
   $("posSpendBtn").addEventListener("click", function () { openSpend(); });
   $("posSelAll").addEventListener("change", function () {
