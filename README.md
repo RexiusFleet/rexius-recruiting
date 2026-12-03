@@ -1860,6 +1860,70 @@ npx supabase functions deploy recruiting-market-check --no-verify-jwt
 
 Then merge the pull request (that publishes `web/`).
 
+## What the market check comparison created
+
+The market check now compares Rexius' own posting with postings for alike jobs, the way a job
+seeker would weigh them (2026-12-03, branch `claude/market-check-compare`, migration
+`20261126000100_market_check_compare.sql`). It still states facts and counts only: no score, no
+advice.
+
+- **Rexius' posting is read.** `recruiting-market-check` sends Claude the text of the
+  position's live rexius.com job page (`careers_pages.body_text` from the careers sync, the
+  newest page linked to the position that is not gone or ignored, at most 5,000 characters)
+  beside the title, location and job description it sent before. It is a public page, so
+  nothing new leaves the tracker. Claude searches with the posting's own terms and reports what
+  Rexius' posting shows (pay, schedule or home time, requirements, benefits). A pay figure it
+  reports for Rexius is kept only when the figure is written in the page text
+  (`appearsIn()` in `supabase/functions/_shared/market-compare.mjs`). A position with no live
+  page is compared on its description and title, as before.
+- **Same, similar or different.** Each posting found is marked `same`, `similar` or
+  `different` from Rexius' job, with what differs (for a driver: local or over-the-road, home
+  nightly or weekly), plus the schedule or home time and the requirements it states. Inside
+  `market_checks.postings`; no new column.
+- **Pay in its own unit.** Each posting carries `pay: [{min, max, unit}]` with `unit` hour,
+  week, year or mile; "up to $X" has no `min`, "from $X" no `max`. Figures outside sane bounds
+  for their unit are dropped. Weekly and yearly pay meet hourly pay at 40 hours a week and 52
+  weeks a year; per-mile pay is compared apart. Before, per-mile and weekly figures were left
+  out.
+- **One figure per employer, alike jobs only.** `comparePay()` counts each employer once (names
+  compared as in the benefits block), with the lowest start and the highest top of its
+  postings, and uses only the alike (same or similar) postings. When none of them shows pay it
+  uses every employer and flags nothing. `comparison` gains `basis` (alike or all),
+  `employers`, `starts_counted`, `tops_counted`, `tops_above`, `starts_above` and `per_mile`;
+  the older fields keep their names.
+- **Where Rexius sits, in counts.** "Of the 5 employers with alike jobs that show pay, 5 of 5
+  top out above Rexius' $23/hr, and 4 of 5 start above Rexius' $20/hr." **Below market** now
+  means Rexius' top is lower than the median top of employers with alike jobs (before: lower
+  than the median *start* others advertise, which almost never happened). Runs from before this
+  change keep their old wording; their `comparison` has no `basis` or `per_mile`.
+- **What job seekers see.** The new column `market_checks.posting_view` counts, one per
+  employer, how many postings show pay, show a set rate or a range rather than only "up to",
+  list benefits, state the schedule or home time and offer a sign-on bonus, beside what Rexius'
+  posting shows (`postingView()`). The position page, PDF and copied text show it as a table
+  with lines such as "Most of them state the schedule or home time; Rexius' posting does not",
+  and say where Rexius' posting is up from the position's postings ("No Indeed posting is
+  recorded; most job seekers search Indeed" when there is none).
+- **Tracker.** Under the run: Rexius against the alike jobs, the "where Rexius sits" lines, the
+  verdict as a sentence, the pay table with each row's job (different jobs greyed and left
+  out of the figures), the "What job seekers see" table, and for each posting found whether it
+  is the same job and what differs. The fold line reads "6 postings (2 alike), 6 with pay ·
+  alike jobs $54,080–$74,200/yr". The PDF and **Copy as text** carry the same.
+- **Cost.** Longer prompt and answer (`max_tokens` 12,000): expect a few cents more a run.
+- **Tests.** `npm run market:test` gains `scripts/market-check/compare.test.mjs` (units,
+  bounds, one figure per employer, alike-only, per mile apart, figures checked against
+  Rexius' page, the job seeker counts).
+
+To turn it on, in this order (the page reads the new column):
+
+```sh
+npm run db:migrate
+npx supabase functions deploy recruiting-market-check --no-verify-jwt --project-ref hibjqcgitqtgmkurghlw
+```
+
+Then merge the pull request (that publishes `web/`). Make sure the careers sync has run since
+2026-11-27 so `careers_pages.body_text` is filled; **Check now** under the rexius.com sync on
+the Positions page does it.
+
 ## Manual steps in Supabase (do these in order)
 
 You need: a terminal with Node 22 or newer (the Supabase CLI runs through `npx`; the

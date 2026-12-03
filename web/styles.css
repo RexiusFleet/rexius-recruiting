@@ -300,6 +300,7 @@ table.mini th:first-child, table.mini td:first-child { padding-left: 0; }
 .benefit-grid label.check { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-sm); }
 .market-benefits input[type=text], .market-benefits select { width: 100%; }
 .market-benefits-run { display: grid; gap: 6px; }
+table.mini tr.market-different td { color: var(--faint); }
 .market-share { align-items: center; gap: 10px; margin-top: 2px; }
 .spend-add input { padding: var(--field-pad-sm); border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--paper); color: var(--ink); width: auto; flex: 1; min-width: 70px; }
 .spend-add, .spend-save { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin: 6px 0; }
