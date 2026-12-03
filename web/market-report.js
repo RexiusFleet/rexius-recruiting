@@ -17,11 +17,15 @@
 
   // ---------- Shared wording (PDF and text) ----------
   function money(n) { if (n == null) return "—"; var v = Number(n), whole = Math.abs(v - Math.round(v)) < 0.005; return "$" + v.toLocaleString(undefined, { minimumFractionDigits: whole ? 0 : 2, maximumFractionDigits: 2 }); }
-  function unitSuffix(u) { return u === "year" ? "/yr" : "/hr"; }
+  function unitSuffix(u) { return u === "year" ? "/yr" : u === "week" ? "/wk" : u === "mile" ? "/mile" : "/hr"; }
+  // min null: "up to"; max null: "from" (a posting's own figures; medians always have both or one).
   function rangeText(lo, hi, unit) {
     if (lo == null && hi == null) return "—";
-    return (lo != null && hi != null && Number(lo) !== Number(hi) ? money(lo) + "–" + money(hi) : money(lo != null ? lo : hi)) + unitSuffix(unit);
+    if (lo == null) return "up to " + money(hi) + unitSuffix(unit);
+    if (hi == null) return money(lo) + "+" + unitSuffix(unit);
+    return (Number(lo) !== Number(hi) ? money(lo) + "–" + money(hi) : money(lo)) + unitSuffix(unit);
   }
+  function payList(pay) { return (pay || []).map(function (f) { return rangeText(f.min, f.max, f.unit); }).join(", "); }
   function fmtDateTime(d) { return d.toLocaleString(undefined, { month: "long", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" }); }
   function fmtDay(s) { var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(s || ""); if (!m) return s || ""; return new Date(+m[1], +m[2] - 1, +m[3]).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }); }
   function today() { return new Date().toLocaleDateString(undefined, { month: "long", day: "numeric", year: "numeric" }); }
@@ -110,9 +114,93 @@
     return { chip: "Nothing to compare", tone: "neutral", text: "Rexius has no advertised range to compare, or no pay figures were found." };
   }
 
+  // ---------- Pay against alike jobs (runs since 2026-12-03, comparison.basis set) ----------
+  function whoN(n, basis) { return basis === "alike" ? plural(n, "employer with an alike job", "employers with alike jobs") : plural(n, "employer found", "employers found"); }
+  // "4 of 5 top out above Rexius' $23/hr, and 3 of 5 start above Rexius' $20/hr" (counts, no score).
+  function sitsText(topsAbove, topsOf, startsAbove, startsOf, topPhrase, startPhrase) {
+    var out = [];
+    if (topsAbove != null) out.push(topsAbove + " of " + topsOf + (topsAbove === 1 ? " tops" : " top") + " out above " + topPhrase);
+    if (startsAbove != null && startPhrase) out.push(startsAbove + " of " + startsOf + (startsAbove === 1 ? " starts" : " start") + " above " + startPhrase);
+    return out.join(", and ");
+  }
+  // The function compares Rexius' advertised range with the employers whose jobs Claude marked
+  // "same" or "similar" (one figure each), and says where Rexius sits in counts. Older runs have
+  // no basis and keep the wording above.
+  function payModel(check) {
+    var cmp = check.comparison;
+    // Runs since 2026-12-03 always carry per_mile (null or an object); basis is null when only
+    // per-mile pay was found.
+    if (!cmp || (!cmp.basis && !("per_mile" in cmp))) return null;
+    var unit = cmp.unit || "hour";
+    var rexTop = cmp.position_max != null ? cmp.position_max : cmp.position_min;
+    var lines = [];
+    var others = cmp.market_low_median != null || cmp.market_high_median != null ? rangeText(cmp.market_low_median, cmp.market_high_median, unit) : null;
+    if (cmp.basis === "all") lines.push("None of the alike jobs found shows pay, so the figures below are from every employer found and nothing is flagged.");
+    var sits = sitsText(cmp.tops_above, cmp.tops_counted, cmp.starts_above, cmp.starts_counted, "Rexius' " + money(rexTop) + unitSuffix(unit), cmp.position_min != null ? "Rexius' " + money(cmp.position_min) + unitSuffix(unit) : null);
+    if (sits) lines.push("Of the " + whoN(cmp.employers, cmp.basis) + " that " + (cmp.employers === 1 ? "shows" : "show") + " pay, " + sits + ".");
+    var pm = cmp.per_mile, mile = null;
+    if (pm) {
+      mile = rangeText(pm.low_median, pm.high_median, "mile");
+      var ml = "Per mile: " + (pm.rexius_min != null ? "Rexius' posting shows " + rangeText(pm.rexius_min, pm.rexius_max, "mile") : "Rexius' posting shows no per-mile rate") + ". " +
+        whoN(pm.employers, pm.basis).replace(/^./, function (c) { return c.toUpperCase(); }) + (pm.employers === 1 ? " shows " : " show ") + mile + (pm.employers > 1 ? " (median start and top)" : "");
+      var msits = pm.rexius_min != null ? sitsText(pm.tops_above, pm.tops_counted, pm.starts_above, pm.starts_counted, "Rexius' rate", "it") : "";
+      lines.push(ml + (msits ? "; " + msits : "") + ".");
+    }
+    var v = cmp.below_market === true ? { chip: "Below market", tone: "warn", text: "Rexius' top is lower than the middle of what employers with alike jobs top out at." }
+      : cmp.below_market === false ? { chip: "At or above market", tone: "good", text: "Rexius' top is at or above the middle of what employers with alike jobs top out at." }
+      : cmp.basis === "all" ? { chip: "Nothing alike", tone: "neutral", text: "No alike job found shows pay, so nothing is flagged." }
+      : !cmp.basis ? { chip: "Nothing to compare", tone: "neutral", text: "No posting found shows pay by the hour, week or year." }
+      : { chip: "Nothing to compare", tone: "neutral", text: rexTop == null ? "Rexius has no advertised range to compare." : "No top figure was found to compare." };
+    return { others: others, othersLabel: cmp.basis === "alike" ? "Alike jobs advertise" : "Others advertise",
+      othersSub: (others ? "Median start and top of " : "") + plural(cmp.employers, cmp.basis === "alike" ? "employer with an alike job" : "employer", cmp.basis === "alike" ? "employers with alike jobs" : "employers"),
+      mile: mile, lines: lines, verdict: v, basis: cmp.basis };
+  }
+
+  // ---------- What job seekers see (posting_view, runs since 2026-12-03) ----------
+  // postedOn: where the tracker records Rexius' posting is up, [{label, posted_at}] (optional).
+  var VIEW_ROWS = [
+    ["shows_pay", "Shows pay"],
+    ["shows_range", "Shows a set rate or a range, not only \u201cup to\u201d"],
+    ["lists_benefits", "Lists benefits"],
+    ["states_schedule", "States the schedule or home time"],
+    ["sign_on", "Offers a sign-on bonus"]
+  ];
+  function viewModel(check, postedOn) {
+    var v = check.posting_view;
+    if (!v || !v.employers) return null;
+    var r = v.rexius, n = v.employers;
+    function rex(key) {
+      if (!r) return { yes: null, text: "—" };
+      if (key === "shows_pay") return r.pay && r.pay.length ? { yes: true, text: payList(r.pay) } : { yes: false, text: "No" };
+      if (key === "shows_range") return r.pay_shown === "range" || r.pay_shown === "single" ? { yes: true, text: "Yes" } : r.pay_shown === "up_to" ? { yes: false, text: "No, \u201cup to\u201d only" } : r.pay_shown === "from" ? { yes: false, text: "No, a starting figure only" } : { yes: false, text: "No" };
+      if (key === "lists_benefits") return r.benefits && r.benefits.length ? { yes: true, text: plural(r.benefits.length, "benefit", "benefits") } : { yes: false, text: "No" };
+      if (key === "states_schedule") return r.schedule ? { yes: true, text: r.schedule } : { yes: false, text: "No" };
+      return r.sign_on ? { yes: true, text: "Yes" } : { yes: false, text: "No" };
+    }
+    var rows = VIEW_ROWS.map(function (d) { var x = rex(d[0]); return { label: d[1], count: v[d[0]], of: n, rexius: x.text, rexYes: x.yes }; });
+    var notes = [];
+    rows.forEach(function (row) {
+      var most = row.count >= 2 && row.count * 2 >= n, few = row.count * 2 < n;
+      var what = row.label.charAt(0).toLowerCase() + row.label.slice(1);
+      if (row.rexYes === false && most) notes.push("Most of them " + what.replace(/^shows/, "show").replace(/^lists/, "list").replace(/^states/, "state").replace(/^offers/, "offer") + "; Rexius' posting does not.");
+      if (row.rexYes === true && few) notes.push("Rexius' posting " + what + "; " + (row.count ? "only " + row.count + " of " + n + (row.count === 1 ? " does." : " do.") : "none of them does."));
+    });
+    if (!r) notes.push("This run has no Rexius posting to set beside them (no live rexius.com job page was linked to this position, or it could not be read), so only the others are counted.");
+    var up = null;
+    if (postedOn) {
+      up = postedOn.length ? "Rexius' posting is up on " + postedOn.map(function (x) { return x.label + (x.posted_at ? " (since " + fmtDay(x.posted_at) + ")" : ""); }).join(", ") + "." : "No posting of this position is recorded in the tracker.";
+      if (!postedOn.some(function (x) { return x.channel === "indeed"; })) up += " No Indeed posting is recorded; most job seekers search Indeed.";
+    }
+    return { rows: rows, notes: notes, up: up, employers: n, alike: v.alike, rexius: r,
+      basis: plural(n, "employer", "employers") + " found" + (v.alike != null ? ", " + v.alike + " with alike jobs" : ""),
+      caveat: "Each employer counts once, with what any of its postings shows. Counts only; what a posting shows is not a judgement of the job." };
+  }
+  function alikeLabel(x) { return !x || !x.alike ? null : x.alike === "same" ? "Same job" : x.alike === "similar" ? "Similar job" : "Different job"; }
+
   // Everything the local report says, in one structure both renderers walk.
-  function model(position, check, preparedBy) {
+  function model(position, check, preparedBy, opts) {
     var cmp = check.comparison || null;
+    var pm = payModel(check), view = viewModel(check, opts && opts.postedOn);
     var ranges = check.pay_ranges || [], postings = check.postings || [], sources = check.sources || [];
     var ran = new Date(check.ran_at);
     // Rexius' range as it was when the run compared it (the comparison keeps a copy), else today's.
@@ -120,21 +208,25 @@
     var rMax = cmp && cmp.position_max != null ? cmp.position_max : position.pay_max;
     var rUnit = cmp && cmp.unit ? cmp.unit : (position.pay_unit || "hour");
     var hasMarket = cmp && cmp.market_low_median != null;
-    var v = verdict(hasMarket ? check.below_market : null, "others advertise");
+    var v = pm ? pm.verdict : verdict(hasMarket ? check.below_market : null, "others advertise");
+    var withPay = pm ? postings.filter(function (x) { return (x.pay || []).length; }).length : ranges.length;
     var figures = [];
     figures.push(["Rexius advertises", rMin != null || rMax != null ? rangeText(rMin, rMax, rUnit) : "no range set"]);
-    if (hasMarket) figures.push(["Others advertise", rangeText(cmp.market_low_median, cmp.market_high_median, cmp.unit) + " (medians of " + plural(cmp.ranges_compared, "range", "ranges") + " found)"]);
+    if (pm && pm.others) figures.push([pm.othersLabel, pm.others + " (" + pm.othersSub.charAt(0).toLowerCase() + pm.othersSub.slice(1) + ")"]);
+    else if (!pm && hasMarket) figures.push(["Others advertise", rangeText(cmp.market_low_median, cmp.market_high_median, cmp.unit) + " (medians of " + plural(cmp.ranges_compared, "range", "ranges") + " found)"]);
     figures.push(["Against the market", v.chip + ": " + v.text]);
-    figures.push(["Postings found", postings.length + (ranges.length ? ", " + ranges.length + " with pay shown" : "")]);
+    if (pm) pm.lines.forEach(function (l) { figures.push(["Where Rexius sits", l]); });
+    figures.push(["Postings found", postings.length + (view ? " from " + plural(view.employers, "employer", "employers") + ", " + view.alike + " with alike jobs" : "") + (withPay ? "; " + withPay + " show pay" : "")]);
     var ben = benefitsModel(check, position);
     if (ben) figures.push(["Benefits", ben.basis + ". " + ben.line]);
     return {
-      benefits: ben,
+      benefits: ben, pay: pm, view: view, withPay: withPay,
       title: position.title + " · " + position.location,
       subtitle: "Run " + fmtDateTime(ran) + " · " + (TRIGGER[check.trigger] || check.trigger),
       rexius: rMin != null || rMax != null ? rangeText(rMin, rMax, rUnit) : "No range set",
-      market: hasMarket ? rangeText(cmp.market_low_median, cmp.market_high_median, cmp.unit) : null,
-      marketSub: hasMarket ? "Medians of " + plural(cmp.ranges_compared, "pay range", "pay ranges") + " found" : "No pay figures found",
+      market: pm ? pm.others : hasMarket ? rangeText(cmp.market_low_median, cmp.market_high_median, cmp.unit) : null,
+      marketLabel: pm ? pm.othersLabel : "Others advertise",
+      marketSub: pm ? (pm.others ? pm.othersSub : "No pay figures found") : hasMarket ? "Medians of " + plural(cmp.ranges_compared, "pay range", "pay ranges") + " found" : "No pay figures found",
       verdict: v,
       figures: figures,
       summary: check.summary || "",
@@ -146,15 +238,22 @@
   }
 
   // ---------- Plain text ----------
-  function text(position, check, preparedBy) {
-    var m = model(position, check, preparedBy);
+  function text(position, check, preparedBy, opts) {
+    var m = model(position, check, preparedBy, opts);
     var out = [m.title, "Market check · " + m.subtitle, ""];
     m.figures.forEach(function (f) { out.push(f[0] + ": " + f[1]); });
     out.push("", m.summary, "");
     if (m.ranges.length) {
       out.push("Pay others advertise");
-      m.ranges.forEach(function (r) { out.push("- " + (r.employer || "Unknown") + (r.title ? ", " + clean(r.title) : "") + ": " + rangeText(r.min, r.max, r.unit) + (r.url ? " (" + r.url + ")" + linkTag(r) : "")); });
+      m.ranges.forEach(function (r) { out.push("- " + (r.employer || "Unknown") + (r.title ? ", " + clean(r.title) : "") + ": " + rangeText(r.min, r.max, r.unit) + (alikeLabel(r) ? " [" + alikeLabel(r).toLowerCase() + "]" : "") + (r.url ? " (" + r.url + ")" + linkTag(r) : "")); });
       out.push("");
+    }
+    if (m.view) {
+      out.push("What job seekers see (" + m.view.basis + ")");
+      m.view.rows.forEach(function (r) { out.push("- " + r.label + ": " + r.count + " of " + r.of + "; Rexius: " + r.rexius); });
+      m.view.notes.forEach(function (l) { out.push(l); });
+      if (m.view.up) out.push(m.view.up);
+      out.push(m.view.caveat, "");
     }
     if (m.benefits) {
       out.push("Benefits others list (" + m.benefits.basis + ")");
@@ -165,8 +264,9 @@
     if (m.postings.length) {
       out.push("Who else is hiring");
       m.postings.forEach(function (p) {
-        var bits = [p.pay_text, p.location, p.posted ? "posted " + fmtDay(p.posted) : null].filter(Boolean);
-        out.push("- " + (p.employer || "Unknown") + (p.title ? ", " + clean(p.title) : "") + (bits.length ? " (" + bits.join(", ") + ")" : "") + (p.url ? " " + p.url + linkTag(p) : ""));
+        var bits = [p.pay_text, p.location, p.posted ? "posted " + fmtDay(p.posted) : null, p.schedule, p.requirements].filter(Boolean);
+        var al = alikeLabel(p);
+        out.push("- " + (p.employer || "Unknown") + (p.title ? ", " + clean(p.title) : "") + (bits.length ? " (" + bits.join(", ") + ")" : "") + (al ? " [" + al.toLowerCase() + (p.differences ? ": " + p.differences : "") + "]" : "") + (p.url ? " " + p.url + linkTag(p) : ""));
       });
       out.push("");
     }
@@ -186,23 +286,36 @@
   var LINKS_LINE = "Employer names in the tables above link to the posting.";
   var MARKED_LINE = " A name marked * links to a page that lists several jobs, or to an address the search could not confirm, not to the single posting.";
 
-  async function build(position, check, preparedBy) {
+  async function build(position, check, preparedBy, opts) {
     var kit = K();
-    var m = model(position, check, preparedBy);
+    var m = model(position, check, preparedBy, opts);
     var doc = await kit.create({ kind: "Market check", title: m.title, subtitle: m.subtitle, date: today(), byline: m.byline, docTitle: m.title + " - market check" });
     var w = doc.w;
     w.tiles([
       { label: "Rexius advertises", value: m.rexius },
-      { label: "Others advertise", value: m.market || "—", sub: m.marketSub },
+      { label: m.marketLabel, value: m.market || "—", sub: m.marketSub },
       { label: "Against the market", chip: m.verdict.chip, tone: m.verdict.tone, sub: m.verdict.text },
-      { label: "Postings found", value: String(m.postings.length), sub: m.ranges.length ? plural(m.ranges.length, "shows pay", "show pay") : "none shows pay" }
+      { label: "Postings found", value: String(m.postings.length), sub: (m.view ? m.view.alike + " with alike jobs · " : "") + (m.withPay ? plural(m.withPay, "shows pay", "show pay") : "none shows pay") }
     ]);
+    if (m.pay && m.pay.lines.length) m.pay.lines.forEach(function (l) { w.paragraph(l, { size: 10, leading: 1.4, after: 4 }); });
     w.heading("What the search found");
     w.paragraph(m.summary || "The run returned no summary.", { size: 10.5, leading: 1.45 });
     if (m.ranges.length) {
+      var hasAlike = m.ranges.some(function (r) { return r.alike; });
       w.heading("Pay others advertise", 50);
-      w.table([{ label: "Employer", width: 30 }, { label: "Title as posted", width: 52 }, { label: "Pay", width: 18, align: "right" }],
+      if (hasAlike) w.table([{ label: "Employer", width: 25 }, { label: "Title as posted", width: 37 }, { label: "Job", width: 13 }, { label: "Pay", width: 25, align: "right" }],
+        m.ranges.map(function (r) { return [postCell(r), clean(r.title), alikeLabel(r) ? alikeLabel(r).replace(" job", "") : "—", rangeText(r.min, r.max, r.unit)]; }));
+      else w.table([{ label: "Employer", width: 28 }, { label: "Title as posted", width: 48 }, { label: "Pay", width: 24, align: "right" }],
         m.ranges.map(function (r) { return [postCell(r), clean(r.title), rangeText(r.min, r.max, r.unit)]; }));
+    }
+    if (m.view) {
+      w.heading("What job seekers see", 110);
+      w.paragraph(m.view.basis.charAt(0).toUpperCase() + m.view.basis.slice(1) + ".", { size: 10, leading: 1.4, after: 6 });
+      w.table([{ label: "In the posting", width: 46 }, { label: "Others", width: 18, align: "right" }, { label: "Rexius", width: 36 }],
+        m.view.rows.map(function (r) { return [r.label, r.count + " of " + r.of, r.rexius]; }), { size: 9.5 });
+      m.view.notes.forEach(function (l) { w.paragraph(l, { size: 10, leading: 1.4, after: 4 }); });
+      if (m.view.up) w.paragraph(m.view.up, { size: 10, leading: 1.4, after: 4 });
+      w.paragraph(m.view.caveat, { size: 8.5, color: kit.C.mute, after: 6 });
     }
     if (m.benefits) {
       w.heading("Benefits others list", 50);
@@ -214,7 +327,9 @@
     }
     if (m.postings.length) {
       w.heading("Who else is hiring", 50);
-      w.table([{ label: "Employer", width: 25 }, { label: "Title as posted", width: 32 }, { label: "Location", width: 16 }, { label: "Pay shown", width: 17 }, { label: "Posted", width: 15, align: "right" }],
+      if (m.postings.some(function (p) { return p.alike; })) w.table([{ label: "Employer", width: 22 }, { label: "Title as posted", width: 28 }, { label: "Job", width: 26 }, { label: "Pay shown", width: 24 }],
+        m.postings.map(function (p) { return [postCell(p), clean(p.title), (alikeLabel(p) || "—").replace(" job", "") + (p.differences ? ": " + p.differences : "") + (p.schedule ? " · " + p.schedule : ""), p.pay_text || "—"]; }), { size: 9 });
+      else w.table([{ label: "Employer", width: 25 }, { label: "Title as posted", width: 32 }, { label: "Location", width: 16 }, { label: "Pay shown", width: 17 }, { label: "Posted", width: 15, align: "right" }],
         m.postings.map(function (p) { return [postCell(p), clean(p.title), p.location || "", p.pay_text || "—", p.posted ? fmtDay(p.posted) : "—"]; }), { size: 9 });
     }
     if (m.sources.length) {
@@ -232,8 +347,8 @@
     var day = String(check.ran_at || "").slice(0, 10) || "undated";
     return [kit.slug(position.title), kit.slug(position.location), "market-check", day].filter(Boolean).join("-") + ".pdf";
   }
-  async function download(position, check, preparedBy) {
-    var pdf = await build(position, check, preparedBy);
+  async function download(position, check, preparedBy, opts) {
+    var pdf = await build(position, check, preparedBy, opts);
     pdf.save(fileName(position, check));
   }
   async function copy(t) {
@@ -242,7 +357,7 @@
     var ok = false; try { ok = document.execCommand("copy"); } catch (e) { ok = false; }
     ta.remove(); return ok;
   }
-  async function copyText(position, check, preparedBy) { return copy(text(position, check, preparedBy)); }
+  async function copyText(position, check, preparedBy, opts) { return copy(text(position, check, preparedBy, opts)); }
 
   // ---------- National check (cost-of-living adjusted) ----------
   function nationalModel(position, check, preparedBy) {
@@ -346,6 +461,6 @@
   async function copyNationalText(position, check, preparedBy) { return copy(nationalText(position, check, preparedBy)); }
 
   window.RR = window.RR || {};
-  window.RR.marketReport = { BENEFITS: BENEFITS, benefitLabel: benefitLabel, benefitsModel: benefitsModel, build: build, download: download, copyText: copyText, text: text, fileName: fileName,
+  window.RR.marketReport = { BENEFITS: BENEFITS, benefitLabel: benefitLabel, benefitsModel: benefitsModel, payModel: payModel, viewModel: viewModel, alikeLabel: alikeLabel, rangeText: rangeText, build: build, download: download, copyText: copyText, text: text, fileName: fileName,
     buildNational: buildNational, downloadNational: downloadNational, copyNationalText: copyNationalText, nationalText: nationalText, nationalFileName: nationalFileName };
 })();

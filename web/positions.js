@@ -1522,7 +1522,7 @@
   // and for staff the tracking toggle and the Check now button. The result is a sample from web
   // search results, never a complete count.
   var marketPoll = null;
-  var MARKET_COLS = "id, position_id, ran_at, finished_at, trigger, requested_by, summary, pay_ranges, postings, sources, comparison, below_market, benefits, input_tokens, output_tokens, searches, model, error";
+  var MARKET_COLS = "id, position_id, ran_at, finished_at, trigger, requested_by, summary, pay_ranges, postings, sources, comparison, below_market, benefits, posting_view, input_tokens, output_tokens, searches, model, error";
   var TRIGGER_LABEL = { manual: "Check now", schedule: "scheduled", opened: "opened with tracking on" };
   function stopMarketPoll() { if (marketPoll) { clearTimeout(marketPoll); marketPoll = null; } }
   async function loadMarket(positionId) {
@@ -1531,11 +1531,20 @@
     return r.data || [];
   }
   function isRunning(c) { return c.summary == null && c.error == null && (Date.now() - new Date(c.ran_at).getTime()) < 15 * 60 * 1000; }
-  function money(n) { return n == null ? "—" : "$" + Number(n).toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 2 }); }
-  function unitSuffix(u) { return u === "year" ? "/yr" : "/hr"; }
+  // Whole dollars as "$82,000"; cents always two places ("$0.70", "$22.50"), as in market-report.js.
+  function money(n) { if (n == null) return "—"; var v = Number(n), whole = Math.abs(v - Math.round(v)) < 0.005; return "$" + v.toLocaleString(undefined, { minimumFractionDigits: whole ? 0 : 2, maximumFractionDigits: 2 }); }
+  function unitSuffix(u) { return u === "year" ? "/yr" : u === "week" ? "/wk" : u === "mile" ? "/mile" : "/hr"; }
+  // As in market-report.js: min null reads "up to", max null reads "from" ($X+).
   function rangeText(lo, hi, unit) {
     if (lo == null && hi == null) return "—";
-    return (lo != null && hi != null && Number(lo) !== Number(hi) ? money(lo) + "–" + money(hi) : money(lo != null ? lo : hi)) + unitSuffix(unit);
+    if (lo == null) return "up to " + money(hi) + unitSuffix(unit);
+    if (hi == null) return money(lo) + "+" + unitSuffix(unit);
+    return (Number(lo) !== Number(hi) ? money(lo) + "–" + money(hi) : money(lo)) + unitSuffix(unit);
+  }
+  // Where the tracker records Rexius' posting of this position is up (for "What job seekers see").
+  function postedOn(p) {
+    return postings.filter(function (x) { return x.position_id === p.id && !x.ended_at; })
+      .map(function (x) { return { channel: x.channel, label: CHANNEL_LABEL[x.channel] || x.channel, posted_at: x.posted_at }; });
   }
   // Only a web address becomes a link; anything else is shown as plain text.
   function extLink(url, text) {
@@ -1712,6 +1721,31 @@
     }
     return det;
   }
+  // What job seekers see (runs since 2026-12-03): what the postings found show, one count per
+  // employer, beside what Rexius' own posting shows, and where Rexius' posting is up.
+  function renderView(c, p) {
+    var MR = RR.marketReport;
+    var m = MR && MR.viewModel ? MR.viewModel(c, postedOn(p)) : null;
+    if (!m) return null;
+    var wrap = el("div", "market-benefits-run");
+    wrap.appendChild(el("div", "q", "What job seekers see (" + m.basis + ")"));
+    var tbl = el("table", "mini");
+    var thead = el("thead"); var trh = el("tr"); ["In the posting", "Others", "Rexius"].forEach(function (h) { trh.appendChild(el("th", null, h)); }); thead.appendChild(trh); tbl.appendChild(thead);
+    var tbody = el("tbody");
+    m.rows.forEach(function (r) {
+      var tr = el("tr");
+      tr.appendChild(el("td", null, r.label));
+      tr.appendChild(el("td", "num", r.count + " of " + r.of));
+      tr.appendChild(el("td", null, r.rexius));
+      tbody.appendChild(tr);
+    });
+    tbl.appendChild(tbody); wrap.appendChild(tbl);
+    m.notes.forEach(function (l) { wrap.appendChild(el("div", "meta", l)); });
+    if (m.up) wrap.appendChild(el("div", "meta", m.up));
+    if (m.rexius && m.rexius.url) { var src = el("div", "hint", "Rexius' posting as read: "); src.appendChild(extLink(m.rexius.url, m.rexius.title || m.rexius.url)); wrap.appendChild(src); }
+    wrap.appendChild(el("div", "hint", m.caveat));
+    return wrap;
+  }
   // The benefits block of one run: what the postings list, by category, beside Rexius' own.
   function benefitGaps(c, p) {
     var m = RR.marketReport && RR.marketReport.benefitsModel ? RR.marketReport.benefitsModel(c, p) : null;
@@ -1747,9 +1781,12 @@
     if (isRunning(c)) return "running";
     if (c.error) return "failed";
     if (c.summary == null) return "did not finish";
-    var n = (c.pay_ranges || []).length, m = (c.postings || []).length;
-    var cmp = c.comparison, gaps = benefitGaps(c, p);
-    return m + " posting" + (m === 1 ? "" : "s") + ", " + n + " with pay" + (cmp && cmp.market_low_median != null ? " · others " + rangeText(cmp.market_low_median, cmp.market_high_median, cmp.unit) : "") + (c.below_market && !noFlag ? " · below market" : "") + (gaps ? " · " + gaps + " benefit gap" + (gaps === 1 ? "" : "s") : "");
+    var cmp = c.comparison, gaps = benefitGaps(c, p), v = c.posting_view, isNew = !!(cmp && cmp.basis) || !!v;
+    var m = (c.postings || []).length;
+    // Since 2026-12-03 a posting carries its own pay[]; earlier runs count the pay table's rows.
+    var n = isNew ? (c.postings || []).filter(function (x) { return (x.pay || []).length; }).length : (c.pay_ranges || []).length;
+    var others = cmp && (cmp.market_low_median != null || cmp.market_high_median != null) ? (cmp.basis === "alike" ? " · alike jobs " : " · others ") + rangeText(cmp.market_low_median, cmp.market_high_median, cmp.unit) : "";
+    return m + " posting" + (m === 1 ? "" : "s") + (v ? " (" + v.alike + " alike)" : "") + ", " + n + " with pay" + others + (c.below_market && !noFlag ? " · below market" : "") + (gaps ? " · " + gaps + " benefit gap" + (gaps === 1 ? "" : "s") : "");
   }
   function renderRun(c, p, isLatest) {
     var st = RR.state();
@@ -1764,27 +1801,41 @@
       if (!c.summary) return wrap;
     }
     if (c.summary == null) { wrap.appendChild(el("div", "notice-inline", "The run did not finish (the function was interrupted). Run it again.")); return wrap; }
-    if (c.below_market) { var b = el("div", "notice-inline"); b.appendChild(el("span", "tag", "Below market")); b.appendChild(document.createTextNode("The top of the advertised range is below the median low end others advertise.")); wrap.appendChild(b); }
+    var MR = RR.marketReport || null, pm = MR && MR.payModel ? MR.payModel(c) : null;
+    if (c.below_market) { var b = el("div", "notice-inline"); b.appendChild(el("span", "tag", "Below market")); b.appendChild(document.createTextNode(pm ? pm.verdict.text : "The top of the advertised range is below the median low end others advertise.")); wrap.appendChild(b); }
     wrap.appendChild(el("p", "market-summary", c.summary));
     var cmp = c.comparison;
-    if (cmp && cmp.market_low_median != null) {
+    if (pm) {
+      // Runs since 2026-12-03: pay against alike jobs, one figure per employer, and where Rexius sits.
+      wrap.appendChild(el("div", "meta", (pm.others ? pm.othersLabel + " " + pm.others + " (" + pm.othersSub.charAt(0).toLowerCase() + pm.othersSub.slice(1) + ")" : "No posting found shows pay by the hour, week or year") +
+        (cmp.position_min != null || cmp.position_max != null ? " · Rexius advertises " + rangeText(cmp.position_min, cmp.position_max, cmp.unit) : " · no Rexius range set")));
+      pm.lines.forEach(function (l) { wrap.appendChild(el("div", "meta", l)); });
+      if (!c.below_market) wrap.appendChild(el("div", "hint", pm.verdict.text));
+    } else if (cmp && cmp.market_low_median != null) {
       wrap.appendChild(el("div", "meta", "Others advertise " + rangeText(cmp.market_low_median, cmp.market_high_median, cmp.unit) + " (medians of " + cmp.ranges_compared + " range" + (cmp.ranges_compared === 1 ? "" : "s") + ")" +
         (cmp.position_min != null || cmp.position_max != null ? " · Rexius advertises " + rangeText(cmp.position_min, cmp.position_max, cmp.unit) : " · no Rexius range set")));
     }
     var pr = c.pay_ranges || [];
     if (pr.length) {
+      var withJob = pr.some(function (r) { return r.alike; });
       var tbl = el("table", "mini");
-      var thead = el("thead"); var trh = el("tr"); ["Employer", "Title", "Pay"].forEach(function (h) { trh.appendChild(el("th", null, h)); }); thead.appendChild(trh); tbl.appendChild(thead);
+      var thead = el("thead"); var trh = el("tr"); ["Employer", withJob ? "Title and job" : "Title", "Pay"].forEach(function (h) { trh.appendChild(el("th", null, h)); }); thead.appendChild(trh); tbl.appendChild(thead);
       var tbody = el("tbody");
       pr.forEach(function (r) {
         var tr = el("tr");
+        if (r.alike === "different") tr.className = "market-different";
         var td = el("td"); postLink(td, r, r.employer || "—"); tr.appendChild(td);
-        tr.appendChild(el("td", null, r.title || "—"));
+        var tt = el("td", null, r.title || "—");
+        // The job label sits under the title so the table still fits a phone screen.
+        if (withJob && MR.alikeLabel(r)) tt.appendChild(el("div", "hint", MR.alikeLabel(r)));
+        tr.appendChild(tt);
         tr.appendChild(el("td", "num", rangeText(r.min, r.max, r.unit)));
         tbody.appendChild(tr);
       });
       tbl.appendChild(tbody); wrap.appendChild(tbl);
+      if (withJob) wrap.appendChild(el("div", "hint", "Same or similar: the kind of job a job seeker would weigh against Rexius' posting; only those are compared. Different jobs are listed, greyed, and left out."));
     }
+    var view = renderView(c, p); if (view) wrap.appendChild(view);
     var ben = renderBenefits(c, p); if (ben) wrap.appendChild(ben);
     var po = c.postings || [];
     if (po.length) {
@@ -1796,6 +1847,10 @@
         postLink(li, x, label);
         var bits = [x.pay_text, x.location, x.posted ? "posted " + RR.fmtDay(x.posted) : null].filter(Boolean);
         if (bits.length) li.appendChild(el("span", "meta", " · " + bits.join(" · ")));
+        var al = MR && MR.alikeLabel ? MR.alikeLabel(x) : null;
+        if (al) li.appendChild(el("div", "meta", al + (x.alike === "different" && x.differences ? ": " + x.differences : x.differences ? " (" + x.differences + ")" : "")));
+        var cond = [x.schedule, x.requirements].filter(Boolean);
+        if (cond.length) li.appendChild(el("div", "meta", cond.join(" · ")));
         if ((x.benefits || []).length) { var bl = el("div", "meta", "Benefits: " + x.benefits.map(RR.marketReport ? RR.marketReport.benefitLabel : String).join(", ")); if (x.benefits_text) bl.title = x.benefits_text; li.appendChild(bl); }
         else if (x.no_benefits === true) { var nb = el("div", "meta", "Says no benefits come with the job"); if (x.benefits_text) nb.title = x.benefits_text; li.appendChild(nb); }
         ul.appendChild(li);
@@ -1823,13 +1878,13 @@
     dl.addEventListener("click", async function () {
       if (!RR.marketReport) { RR.notice("The report module did not load. Reload the page and try again."); return; }
       dl.disabled = true; dl.textContent = "Building…";
-      try { await RR.marketReport.download(p, c, me); } catch (e) { RR.notice("Could not build the report: " + RR.errText(e)); }
+      try { await RR.marketReport.download(p, c, me, { postedOn: postedOn(p) }); } catch (e) { RR.notice("Could not build the report: " + RR.errText(e)); }
       dl.disabled = false; dl.textContent = "Download report (PDF)";
     });
     share.appendChild(dl);
     share.appendChild(linkBtn("Copy as text", async function () {
       if (!RR.marketReport) { RR.notice("The report module did not load. Reload the page and try again."); return; }
-      var ok = false; try { ok = await RR.marketReport.copyText(p, c, me); } catch (e) { ok = false; }
+      var ok = false; try { ok = await RR.marketReport.copyText(p, c, me, { postedOn: postedOn(p) }); } catch (e) { ok = false; }
       RR.notice(ok ? "Report copied. Paste it into an email or message." : "Could not copy; your browser blocked clipboard access.");
     }));
     wrap.appendChild(share);
