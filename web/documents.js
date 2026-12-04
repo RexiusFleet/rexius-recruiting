@@ -20,7 +20,7 @@
   // documents.language (migration 20261128000100). LANG_TAG is the short label on the list.
   var LANG_LABEL = { en: "English", es: "Spanish", both: "English and Spanish" };
   var LANG_TAG = { es: "Español", both: "EN + ES" };
-  var ROLE_LABEL = { manager: "Everyone (managers too)", hr: "HR and admins", admin: "Admins only" };
+  var ROLE_LABEL = { manager: "Everyone (managers and advertisers too)", hr: "HR and admins", admin: "Admins only" };
   var COLS = "id, title, kind, position_id, storage_path, body, version, min_role, created_by, created_at, updated_at, retired_at, retired_by, language";
   var MAX_BYTES = 25 * 1024 * 1024;
 

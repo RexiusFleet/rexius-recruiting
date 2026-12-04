@@ -36,6 +36,8 @@
   function linkBtn(text, onClick) { var b = el("button", "linkbtn", text); b.type = "button"; b.addEventListener("click", onClick); return b; }
   function list(items) { var ul = el("ul", "sum-list"); items.forEach(function (t) { ul.appendChild(el("li", null, t)); }); return ul; }
   function money(n) { return n == null ? "" : n < 0.01 ? "under a cent" : "about $" + Number(n).toFixed(2); }
+  // What Claude costs is shown to admins only (2026-12-04); HR sees the work, not the price.
+  function aiCost() { return !!RR.state().seesAiCost; }
 
   async function load(appId) {
     var r = await sb.from("applicant_summaries").select(COLS).eq("application_id", appId).order("created_at", { ascending: false }).limit(12);
@@ -158,9 +160,10 @@
       wrap.appendChild(el("div", "q", "English translation of the applicant's answers"));
       wrap.appendChild(translationList(tr));
     }
-    var usage = [s.model, (s.input_tokens != null ? Number(s.input_tokens).toLocaleString() + " in / " + Number(s.output_tokens || 0).toLocaleString() + " out tokens" : ""), money(s.cost_usd)];
+    var usage = aiCost() ? [s.model, (s.input_tokens != null ? Number(s.input_tokens).toLocaleString() + " in / " + Number(s.output_tokens || 0).toLocaleString() + " out tokens" : ""), money(s.cost_usd)] : [];
     if (s.finished_at) usage.push(Math.max(1, Math.round((new Date(s.finished_at) - new Date(s.created_at)) / 1000)) + " s");
-    wrap.appendChild(el("div", "hint", usage.filter(Boolean).join(" · ") + ". Facts from the application only: no scores, rankings or recommendations."));
+    var usageText = usage.filter(Boolean).join(" · ");
+    wrap.appendChild(el("div", "hint", (usageText ? usageText + ". " : "") + "Facts from the application only: no scores, rankings or recommendations."));
     return wrap;
   }
 
@@ -246,7 +249,7 @@
       go.disabled = false; go.textContent = "Translate";
       if (r.error || !r.payload || !r.payload.translation) { status.textContent = "Could not translate: " + ((r.payload && r.payload.error) || RR.errText(r.error)); return; }
       out.value = r.payload.translation; out.hidden = false; copy.hidden = false; out.lang = dir.value === "en-es" ? "es" : "en";
-      status.textContent = "Translated by Claude (" + money(r.payload.cost_usd) + "). Read it over before you send it.";
+      status.textContent = "Translated by Claude" + (aiCost() ? " (" + money(r.payload.cost_usd) + ")" : "") + ". Read it over before you send it.";
     });
     copy.addEventListener("click", async function () {
       try { await navigator.clipboard.writeText(out.value); status.textContent = "Copied. Paste it into your email or text, then log the contact above."; }
@@ -264,7 +267,7 @@
   async function translateText(appId, direction, text) {
     var r = await invoke({ action: "translate", application_id: appId, direction: direction, text: String(text || "").slice(0, 4000) });
     if (r.error || !r.payload || !r.payload.translation) return { error: (r.payload && r.payload.error) || RR.errText(r.error) || "no answer" };
-    return { translation: r.payload.translation, cost: money(r.payload.cost_usd) };
+    return { translation: r.payload.translation, cost: aiCost() ? money(r.payload.cost_usd) : "" };
   }
 
   // ---------- Managers: the English translation they may read ----------
@@ -323,8 +326,8 @@
       var batch = todo.slice(0, BULK_MAX);
       if (!window.confirm("Summarize " + batch.length + " application" + (batch.length === 1 ? "" : "s") + "?\n\n" +
         (todo.length > batch.length ? todo.length.toLocaleString() + " of the applications shown have no summary yet; this runs the first " + batch.length + " in the order shown.\n\n" : "") +
-        "Claude reads each one against its position and the other positions at its location. About $" + (batch.length * BULK_COST).toFixed(2) +
-        " in all, and a few minutes. Keep this tab open until it finishes.")) return;
+        "Claude reads each one against its position and the other positions at its location." + (aiCost() ? " About $" + (batch.length * BULK_COST).toFixed(2) + " in all." : "") +
+        " It takes a few minutes. Keep this tab open until it finishes.")) return;
       var done = 0, ok = 0, next = 0;
       var show = function () { btn.textContent = "Summarizing " + Math.min(done + 1, batch.length) + " of " + batch.length + "…"; };
       show();

@@ -4,6 +4,9 @@
  *   admin / hr  -> applications (+ application_status, application_files, forms, positions)
  *   manager     -> applications_for_managers (curated view; no notes, tags, offers, contacts,
  *                  raw answers; the good-lead flag without its reason) and their own manager_feedback rows
+ *   advertiser  -> the same curated view, read only (2026-12-04); also postings, ad spend and the
+ *                  source and cost reports. Ad spend and cost figures are for admins and
+ *                  advertisers (seesSpend); what Claude costs is for admins only (seesAiCost).
  *   no profile  -> the "no access" screen
  * This file owns sign-in, the Applications page and the drawer. positions.js, documents.js and
  * reports.js register the other pages through window.RR (bottom of this file) and get the
@@ -51,6 +54,10 @@
 
   // ---------- State ----------
   var session = null, profile = null, role = null, staff = false;
+  // Role flags (2026-12-04). staff: admin or hr. seesSpend: admin or advertiser (ad spend, cost
+  // reports). adsWork: admin, hr or advertiser (postings, the Reports page). seesAiCost: admin.
+  var seesSpend = false, adsWork = false, seesAiCost = false;
+  var ROLE_NAMES = { admin: "Admin", hr: "HR", advertiser: "Advertiser", manager: "Manager" };
   var stages = [], stageById = {};
   var archiveId = null;       // id of the stage with is_archive set; its applications are hidden from the list until asked for
   var forms = [], formById = {}, formByLabel = {};
@@ -175,7 +182,7 @@
     if (/^#invite=/.test(location.hash)) { location.reload(); return; }
     if ($("appView").hidden) return;
     var r = parseHash();
-    if (!pages[r.name] || (r.name === "reports" && !staff) || (r.name === "users" && role !== "admin")) { if (location.hash && location.hash !== "#/applications") { location.hash = "#/applications"; return; } r = { name: "applications", param: "" }; }
+    if (!pages[r.name] || (r.name === "reports" && !adsWork) || (r.name === "users" && role !== "admin")) { if (location.hash && location.hash !== "#/applications") { location.hash = "#/applications"; return; } r = { name: "applications", param: "" }; }
     if (currentPage && currentPage !== r.name) { hideDrawer(); if (pages[currentPage].hide) pages[currentPage].hide(); }
     var changed = currentPage !== r.name;
     currentPage = r.name;
@@ -366,7 +373,7 @@
   async function gate(s) {
     session = s;
     if (!s) {
-      profile = null; role = null; staff = false; show("loginView");
+      profile = null; role = null; staff = false; seesSpend = false; adsWork = false; seesAiCost = false; show("loginView");
       if (AUTH_LINK.error) { $("loginError").textContent = "That link did not work: " + AUTH_LINK.error + ". Ask an admin for a new invite, or use the password link below."; AUTH_LINK.error = ""; }
       return;
     }
@@ -408,7 +415,8 @@
     }
     if (needMfa && !verified) { await showEnroll(); return; }
     profile = res.data; role = profile.role; staff = role === "admin" || role === "hr";
-    $("who").textContent = profile.name + " · " + role;
+    seesSpend = role === "admin" || role === "advertiser"; adsWork = staff || role === "advertiser"; seesAiCost = role === "admin";
+    $("who").textContent = profile.name + " · " + (ROLE_NAMES[role] || role);
     document.body.dataset.role = role;
     $("addBtn").hidden = !staff; $("summarizeBtn").hidden = !staff;
     show("appView");
@@ -1086,12 +1094,40 @@
       sec.appendChild(sum); body.appendChild(sec);
       sec.appendChild(el("div", "hint", "Loading…"));
       loadStaffDetails(a);
-    } else {
+      deleteSection(body, a);
+    } else if (role === "manager") {
       sec = section(body, "Your feedback"); sec.id = "feedbackSec";
       sec.appendChild(el("div", "hint", "Loading…"));
       loadManagerFeedback(a);
     }
     body.scrollTop = 0;
+  }
+
+  // Delete (admin and HR, 2026-12-04): for spam, tests and duplicates. Status, notes, contacts,
+  // offers and files go with it; the database logs the deletion (no name) so the daily purge
+  // removes the files from Storage, and a Jotform submission is never imported again. Jotform
+  // keeps the original. Not for real applicants who were not hired: move those to a stage.
+  function deleteSection(body, a) {
+    var sec = el("details", "sec fold danger-fold");
+    var sum = el("summary"); sum.appendChild(el("h3", null, "Delete")); sec.appendChild(sum); body.appendChild(sec);
+    sec.appendChild(el("p", "hint", "For spam, tests and duplicates only. A real applicant who was not picked goes to a stage such as Not selected, so the reports stay right. Deleting removes the application with its status, notes, contact log, offers and files from the tracker for good" +
+      (a.origin === "manual" ? "." : "; the submission stays in Jotform and will not be imported again.")));
+    var b = el("button", "btn small danger", "Delete this application"); b.type = "button";
+    b.addEventListener("click", function () { deleteApplication(a, b); });
+    sec.appendChild(b);
+  }
+  async function deleteApplication(a, btn) {
+    if (!confirm("Delete the application from " + (a.name || "this applicant") + "?\n\nIt cannot be undone in the tracker.")) return;
+    btn.disabled = true; btn.textContent = "Deleting…";
+    var r = await sb.from("applications").delete().eq("id", a.id).select("id");
+    if (r.error || !r.data || !r.data.length) {
+      btn.disabled = false; btn.textContent = "Delete this application";
+      notice("Could not delete the application: " + (r.error ? errText(r.error) : "the database refused it (only admins and HR can delete)."));
+      return;
+    }
+    apps = apps.filter(function (x) { return x.id !== a.id; }); delete appById[a.id];
+    hideDrawer(); render();
+    notice((a.name || "The application") + " was deleted.");
   }
 
   function filesSection(body, a, manual) {
@@ -1752,7 +1788,7 @@
     notice: notice, clearNotice: clearNotice, downloadCsv: downloadCsv, csvCell: csvCell,
     registerPage: registerPage, go: go, setHeader: setHeader, showDrawer: showDrawer, closeDrawer: closeDrawer, openApplicant: openApplicant,
     section: section, kv: kv, stageColor: stageColor, stageName: stageName, positionSelect: positionSelect,
-    state: function () { return { session: session, profile: profile, role: role, staff: staff, stages: stages, stageById: stageById, forms: forms, formById: formById, positions: positions, positionById: positionById, profileNames: profileNames, apps: apps, appById: appById, lastLoaded: lastLoaded }; },
+    state: function () { return { session: session, profile: profile, role: role, staff: staff, seesSpend: seesSpend, adsWork: adsWork, seesAiCost: seesAiCost, stages: stages, stageById: stageById, forms: forms, formById: formById, positions: positions, positionById: positionById, profileNames: profileNames, apps: apps, appById: appById, lastLoaded: lastLoaded }; },
     // Re-read positions (after an edit on the Positions page) and refresh the applications' matched titles.
     reloadPositions: async function () {
       var r = await sb.from("positions").select(POSITION_COLUMNS).order("location").order("title");

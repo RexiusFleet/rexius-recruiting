@@ -133,7 +133,7 @@
     <a href="#/applications" data-page="applications">Applications</a>
     <a href="#/positions" data-page="positions">Positions</a>
     <a href="#/documents" data-page="documents">Documents</a>
-    <a href="#/reports" data-page="reports" class="staff-only">Reports</a>
+    <a href="#/reports" data-page="reports" class="ads-staff-only">Reports</a>
     <a href="#/security" data-page="security">Security</a>
     <a href="#/users" data-page="users" class="admin-only">Users</a>
   </nav>
@@ -206,7 +206,7 @@
       <select id="posLoc" aria-label="Location"><option value="">All locations</option></select>
       <select id="posCount" aria-label="Count applicants for" title="Count applicants and the funnel for each position's latest opening, or since records start"><option value="opening">Latest opening</option><option value="all">All time</option></select>
       <span class="grow"></span>
-      <button class="btn staff-only" id="posSpendBtn" type="button">Enter spend</button>
+      <button class="btn spend-only" id="posSpendBtn" type="button">Enter spend</button>
       <button class="btn staff-only" id="posRelinkBtn" type="button">Re-link applications</button>
       <button class="btn primary staff-only" id="posAddBtn" type="button">Add position</button>
     </div>
@@ -299,7 +299,7 @@
   <div class="page pad" id="page-users" hidden>
     <div class="prose">
       <h2>Who can use the tracker</h2>
-      <p class="meta"><strong>Admin</strong>: everything, plus this page. <strong>HR</strong>: everything except this page: applications, stages, notes, offers, positions, spend, documents and reports. <strong>Manager</strong>: read only. Sees applicants' contact details, position, availability, experience, resume and the downloadable application; never notes, offers, summaries or reports.</p>
+      <p class="meta"><strong>Admin</strong>: everything, including every cost figure (ad spend, cost per applicant and hire, what Claude costs), pipeline stages and this page. <strong>HR</strong>: applications, notes, offers, summaries, positions, postings, documents, exports and the reports, and can delete spam or duplicate applications; no cost figures, stages or this page. <strong>Advertiser</strong>: runs the job ads: postings, ad spend, and the source, funnel and cost reports; reads applications like a manager, without notes or status changes. <strong>Manager</strong>: read only, and not given to anyone yet while Rexius decides who needs it. Sees applicants' contact details, position, availability, experience, resume and the downloadable application; never notes, offers, summaries or reports.</p>
       <p class="meta"><b>Add user</b> sets someone up with a role at once and shows you a temporary password to send them yourself; the tracker sends no email. At their first sign-in they must replace it with their own, and it stops working after seven days if they never do. <b>Temporary password</b> on a row makes a new one for someone who forgot theirs.</p>
       <p class="meta"><b>Two-factor</b> says whether a person also needs a code from an authenticator app at every sign-in. Switching it off leaves their password as the only thing between the internet and applicant data, so keep it off only while testing and only for the people who need it.</p>
     </div>
@@ -425,8 +425,9 @@
       <label>Name <input type="text" id="inviteName" maxlength="120" required placeholder="First Last"></label>
       <label>Role
         <select id="inviteRole" required>
-          <option value="manager">Manager (read only)</option>
           <option value="hr">HR</option>
+          <option value="advertiser">Advertiser (job ads and spend)</option>
+          <option value="manager">Manager (read only)</option>
           <option value="admin">Admin</option>
         </select>
       </label>

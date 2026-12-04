@@ -6,6 +6,9 @@
  * A position is the role, kept for good: each period it was open is an opening, and each change
  * of the advertised range is logged in its pay history (both written by database triggers).
  * Managers get the same page read-only (no spend; RLS returns nothing for them anyway).
+ * Since 2026-12-04 ad spend is for admins and advertisers only (st.seesSpend), postings are
+ * edited by admins, HR and advertisers (st.adsWork), and the rest stays admin and HR (st.staff);
+ * an advertiser otherwise sees the page like a manager.
  * Data: positions and applications come from app.js (window.RR); aliases, postings, spend and
  * the document list are loaded here on first show.
  */
@@ -58,7 +61,7 @@
         sb.from("postings").select("id, position_id, channel, url, utm_source, utm_campaign, posted_at, ended_at, notes").order("posted_at", { ascending: false }),
         docsQuery()
       ];
-      if (st.staff) q.push(sb.from("channel_spend").select("id, posting_id, period_start, period_end, spend, views, applies, notes").order("period_start", { ascending: false }));
+      if (st.seesSpend) q.push(sb.from("channel_spend").select("id, posting_id, period_start, period_end, spend, views, applies, notes").order("period_start", { ascending: false }));
       var r = await Promise.all(q);
       var failed = r.filter(function (x) { return x.error; });
       if (failed.length) RR.notice("Could not load positions data: " + RR.errText(failed[0].error));
@@ -346,6 +349,9 @@
     });
     return b;
   }
+  // What Claude costs (prices, tokens, the spending box) is shown to admins only (2026-12-04).
+  function aiCost() { return !!RR.state().seesAiCost; }
+
   // ---------- What the market and national checks cost (admins only) ----------
   // Everyone sees the checks' results; only admins see the spending, worked out from each run's
   // stored tokens and web searches at list price. The runs store input tokens as one total (cache
@@ -679,7 +685,7 @@
     var tracked = ps.filter(function (p) { return p.market_tracking; }).length;
     return "Open " + what + "?\n\n" + list + "\n\n" +
       "Each starts a new opening today." +
-      (tracked ? " " + tracked + (tracked === 1 ? " has" : " have") + " market tracking on, so a market check runs for " + (tracked === 1 ? "it" : "each") + " now, unless one ran in the last day (about $0.50 a run)." : "") +
+      (tracked ? " " + tracked + (tracked === 1 ? " has" : " have") + " market tracking on, so a market check runs for " + (tracked === 1 ? "it" : "each") + " now, unless one ran in the last day" + (aiCost() ? " (about $0.50 a run)" : "") + "." : "") +
       "\n\nAdd them to the position dropdowns in Jotform too (English and Spanish forms) if they are not there.";
   }
   async function bulkSetStatus(status) {
@@ -804,7 +810,7 @@
       sec = foldSection(body, "Also matches (aliases)", "aliases", p.id);
       renderAliases(sec, p);
       // Postings and spend, folded: the closed line names the channels and the spend
-      sec = foldSection(body, "Postings" + (st.staff ? " and spend" : ""), "postings", p.id);
+      sec = foldSection(body, "Postings" + (st.seesSpend ? " and spend" : ""), "postings", p.id);
       renderPostings(sec, p);
       // Market check (Phase 9a), folded: the closed line shows the latest run
       sec = foldSection(body, "Market check", "market", p.id);
@@ -875,7 +881,7 @@
     if (pm) return pm.verdict.tone === "warn" ? pm.verdict.chip : null;
     return c.below_market ? "Below market" : null;
   }
-  // Postings' closed line: the channels, whether they are still up and, for staff, the spend.
+  // Postings' closed line: the channels, whether they are still up and, for admins and the advertiser, the spend.
   function postingsLine(positionId) {
     var mine = postings.filter(function (x) { return x.position_id === positionId; });
     if (!mine.length) return "Not posted anywhere yet";
@@ -885,7 +891,7 @@
     mine.forEach(function (x) { var c = CHANNEL_LABEL[x.channel] || x.channel; if (channels.indexOf(c) < 0) channels.push(c); });
     var state = up === n ? (n === 1 ? "still up" : "all " + n + " still up") : up === 0 ? (n === 1 ? "ended" : "all " + n + " ended") : up + " of " + n + " still up";
     var line = channels.join(", ") + " · " + state;
-    if (RR.state().staff) {
+    if (RR.state().seesSpend) {
       var ids = mine.map(function (x) { return x.id; });
       var total = spend.filter(function (s) { return ids.indexOf(s.posting_id) >= 0; }).reduce(function (t, s) { return t + Number(s.spend || 0); }, 0);
       line += " · " + (total ? "$" + total.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " spent" : "no spend entered");
@@ -1080,10 +1086,10 @@
     var mine = postings.filter(function (x) { return x.position_id === p.id; });
     var wrap = el("div", "postings");
     if (!mine.length) wrap.appendChild(el("div", "hint", "Not posted anywhere yet."));
-    mine.forEach(function (po) { wrap.appendChild(st.staff ? postingForm(p, po, sec) : postingView(po)); });
+    mine.forEach(function (po) { wrap.appendChild(st.adsWork ? postingForm(p, po, sec) : postingView(po)); });
     sec.appendChild(wrap);
     setFoldLine(sec, postingsLine(p.id));
-    if (st.staff) {
+    if (st.adsWork) {
       var add = el("button", "btn small", "Add posting"); add.type = "button";
       add.addEventListener("click", function () { wrap.querySelectorAll(".hint").forEach(function (n) { n.remove(); }); wrap.appendChild(postingForm(p, null, sec)); });
       sec.appendChild(add);
@@ -1135,7 +1141,7 @@
       renderPostings(sec, p);
     });
     if (isNew) return form;
-    var wrap = el("div", "posting-wrap"); wrap.appendChild(form); wrap.appendChild(spendBlock(po));
+    var wrap = el("div", "posting-wrap"); wrap.appendChild(form); if (RR.state().seesSpend) wrap.appendChild(spendBlock(po));
     return wrap;
   }
   // ---------- Spend ----------
@@ -1267,7 +1273,7 @@
   function monthBounds(ym) { var y = +ym.slice(0, 4), m = +ym.slice(5, 7); return { start: ym + "-01", end: ym + "-" + pad2(new Date(y, m, 0).getDate()) }; }
   function monthName(ym) { return new Date(+ym.slice(0, 4), +ym.slice(5, 7) - 1, 1).toLocaleDateString(undefined, { month: "long", year: "numeric" }); }
   function openSpend(ym) {
-    if (!RR.state().staff) return;
+    if (!RR.state().seesSpend) return;
     var thisMonth = RR.ymd(new Date()).slice(0, 7);
     spendMonth = ym || spendMonth || shiftMonth(thisMonth, -1);
     openId = "spend";
@@ -1623,7 +1629,7 @@
       };
       cb.addEventListener("change", saveTracking); sel.addEventListener("change", saveTracking);
       // Search depth: how many web searches one run may use for this position (null = standard).
-      var depth = el("select"); depth.setAttribute("aria-label", "Search depth"); depth.title = "Web searches per run. Each costs about a cent plus tokens; a run is about $0.55 at Standard, $0.85 at Deeper, $1.30 at Deepest.";
+      var depth = el("select"); depth.setAttribute("aria-label", "Search depth"); depth.title = aiCost() ? "Web searches per run. Each costs about a cent plus tokens; a run is about $0.55 at Standard, $0.85 at Deeper, $1.30 at Deepest." : "Web searches per run. Deeper runs cost more; use them for rare titles.";
       [["", "Standard (6 searches)"], ["10", "Deeper (10)"], ["15", "Deepest (15)"]].forEach(function (o) { var opt = el("option", null, o[1]); opt.value = o[0]; depth.appendChild(opt); });
       depth.value = p.market_max_searches == null ? "" : String(p.market_max_searches);
       if (depth.value !== String(p.market_max_searches == null ? "" : p.market_max_searches)) { var oc = el("option", null, "Custom (" + p.market_max_searches + ")"); oc.value = String(p.market_max_searches); oc.selected = true; depth.appendChild(oc); }
@@ -1654,7 +1660,7 @@
       row.appendChild(btn);
       box.appendChild(row);
       box.appendChild(el("div", "hint", p.status === "open"
-        ? "A scheduled check runs the morning after the last successful one is older than the cadence. A run costs about fifty cents at the standard depth; use Deeper or Deepest for rare titles that run out of searches. The figures below are a sample from web search results, not a complete count."
+        ? "A scheduled check runs the morning after the last successful one is older than the cadence. " + (aiCost() ? "A run costs about fifty cents at the standard depth; use" : "Use") + " Deeper or Deepest for rare titles that run out of searches. The figures below are a sample from web search results, not a complete count."
         : "Scheduled checks only run while the position is open. Check now works on any position; Deeper and Deepest give rare titles more searches."));
     } else if (p.market_tracking) {
       box.appendChild(el("div", "hint", "Tracked " + (Number(p.market_interval_days) === 7 ? "weekly" : "monthly") + " while open."));
@@ -1875,7 +1881,7 @@
     }
     var usage = [];
     if (c.searches != null) usage.push(c.searches + " search" + (c.searches === 1 ? "" : "es"));
-    if (c.input_tokens != null || c.output_tokens != null) usage.push(Number(c.input_tokens || 0).toLocaleString() + " in / " + Number(c.output_tokens || 0).toLocaleString() + " out tokens");
+    if (aiCost() && (c.input_tokens != null || c.output_tokens != null)) usage.push(Number(c.input_tokens || 0).toLocaleString() + " in / " + Number(c.output_tokens || 0).toLocaleString() + " out tokens");
     if (c.model) usage.push(c.model);
     if (c.finished_at) usage.push(Math.round((new Date(c.finished_at) - new Date(c.ran_at)) / 1000) + " s");
     if (usage.length) wrap.appendChild(el("div", "meta", usage.join(" · ")));
@@ -1940,7 +1946,7 @@
     setFoldMeta(box, latest, running, latest && nationalOutcome(latest, true));
     if (st.staff) {
       var row = el("div", "row market-controls");
-      var depth = el("select"); depth.setAttribute("aria-label", "National search depth"); depth.title = "Web searches per run across both passes. About $1.50 a run at Standard, $2.50 at Deepest.";
+      var depth = el("select"); depth.setAttribute("aria-label", "National search depth"); depth.title = aiCost() ? "Web searches per run across both passes. About $1.50 a run at Standard, $2.50 at Deepest." : "Web searches per run across both passes.";
       [["", "Standard (15 searches)"], ["10", "Lighter (10)"], ["20", "Deepest (20)"]].forEach(function (o) { var opt = el("option", null, o[1]); opt.value = o[0]; depth.appendChild(opt); });
       depth.value = p.national_max_searches == null ? "" : String(p.national_max_searches);
       if (depth.value !== String(p.national_max_searches == null ? "" : p.national_max_searches)) { var oc = el("option", null, "Custom (" + p.national_max_searches + ")"); oc.value = String(p.national_max_searches); oc.selected = true; depth.appendChild(oc); }
@@ -1955,7 +1961,7 @@
       row.appendChild(depth);
       var btn = el("button", "btn small", running ? "Running…" : "Run national check"); btn.type = "button"; btn.disabled = !!running;
       btn.addEventListener("click", async function () {
-        if (!confirm("Run a national market check for “" + p.title + "”? It takes three to six minutes and costs about $1.50 to $2.50 in the Claude Console.")) return;
+        if (!confirm("Run a national market check for “" + p.title + "”? It takes three to six minutes" + (aiCost() ? " and costs about $1.50 to $2.50 in the Claude Console" : "") + ".")) return;
         btn.disabled = true; btn.textContent = "Starting…";
         var r = await sb.functions.invoke("recruiting-national-check", { body: { position_id: p.id } });
         var payload = r.data || null;
@@ -2050,7 +2056,7 @@
     }
     var usage = [];
     if (c.searches != null) usage.push(c.searches + " search" + (c.searches === 1 ? "" : "es"));
-    if (c.input_tokens != null || c.output_tokens != null) usage.push(Number(c.input_tokens || 0).toLocaleString() + " in / " + Number(c.output_tokens || 0).toLocaleString() + " out tokens");
+    if (aiCost() && (c.input_tokens != null || c.output_tokens != null)) usage.push(Number(c.input_tokens || 0).toLocaleString() + " in / " + Number(c.output_tokens || 0).toLocaleString() + " out tokens");
     if (c.model) usage.push(c.model);
     if (c.finished_at) usage.push(Math.round((new Date(c.finished_at) - new Date(c.ran_at)) / 1000) + " s");
     if (usage.length) wrap.appendChild(el("div", "meta", usage.join(" · ")));

@@ -14,6 +14,10 @@
 // failed) or whose row was deleted or repointed later. An application is stamped only once its
 // folder lists empty.
 //
+// Deleted applications (2026-12-04, migration 20261129000200): when admin or HR deletes an
+// application, a trigger records its folder and file paths in recruiting.deleted_applications.
+// The same run removes those files and stamps deleted_applications.files_purged_at.
+//
 // Request:  POST, JSON body {} (or {"limit": n}), header x-market-check-secret with the value of
 //           MARKET_CHECK_SECRET (the same shared secret the market-check jobs use, so no new
 //           secret is needed). There is no browser route: nothing in the tracker calls this.
@@ -110,10 +114,51 @@ Deno.serve(async (req: Request): Promise<Response> => {
     applications++;
   }
 
-  console.log(`[${FUNCTION}] ${applications} application(s), ${filesRemoved} file(s) removed, ${failed.length} failed`);
+  // Deleted applications (migration 20261129000200): the row is gone, so the before-delete
+  // trigger left the folder and the paths its file rows named in deleted_applications.
+  let deleted = 0;
+  const gone = await db.from("deleted_applications")
+    .select("id, application_id, folder, file_paths")
+    .is("files_purged_at", null)
+    .order("deleted_at")
+    .limit(limit);
+  if (gone.error) {
+    failed.push(`deleted_applications: ${gone.error.message}`);
+  } else {
+    for (const d of gone.data ?? []) {
+      const folder = typeof d.folder === "string" && FOLDER_RE.test(d.folder) ? d.folder : null;
+      const rowPaths = (Array.isArray(d.file_paths) ? d.file_paths : [])
+        .filter((p: unknown): p is string => typeof p === "string" && (p.startsWith("applications/") || p.startsWith("manual/")));
+      let listed: string[] = [];
+      if (folder) {
+        const ls = await filesIn(client.storage, folder);
+        if (ls.error) { failed.push(`deleted ${d.application_id}: list ${folder}: ${ls.error}`); continue; }
+        listed = ls.paths;
+      }
+      const paths = [...new Set([...rowPaths, ...listed])];
+      if (paths.length) {
+        const rm = await client.storage.from(BUCKET).remove(paths);
+        if (rm.error) { failed.push(`deleted ${d.application_id}: storage: ${rm.error.message}`); continue; }
+        if (folder) {
+          const left = await filesIn(client.storage, folder);
+          if (left.error) { failed.push(`deleted ${d.application_id}: list ${folder}: ${left.error}`); continue; }
+          if (left.paths.length) { failed.push(`deleted ${d.application_id}: ${left.paths.length} object(s) still present after remove`); continue; }
+        }
+        filesRemoved += paths.length;
+      }
+      const upd = await db.from("deleted_applications").update({ files_purged_at: new Date().toISOString() }).eq("id", d.id);
+      if (upd.error) { failed.push(`deleted ${d.application_id}: stamp: ${upd.error.message}`); continue; }
+      deleted++;
+    }
+  }
+
+  console.log(`[${FUNCTION}] ${applications} application(s), ${deleted} deleted application(s), ${filesRemoved} file(s) removed, ${failed.length} failed`);
   for (const f of failed) console.error(`[${FUNCTION}] ${f}`);
-  return json(200, { applications, files_removed: filesRemoved, failed });
+  return json(200, { applications, deleted, files_removed: filesRemoved, failed });
 });
+
+/** The two folder shapes folderOf() returns; a deleted application's stored folder must match one. */
+const FOLDER_RE = /^(manual\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|applications\/\d{6,}\/\d{6,})$/i;
 
 /**
  * The one folder that holds an application's files, or null when its ids are not the plain form

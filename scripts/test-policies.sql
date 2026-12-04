@@ -61,8 +61,18 @@ insert into recruiting.contacts (application_id, kind, summary) select id, 'call
 select pg_temp.check('hr: can log a contact', (select count(*) from recruiting.contacts) = 2);
 insert into recruiting.positions (title, location, status) values ('Test role', 'Eugene/Springfield', 'draft');
 select pg_temp.check('hr: can add a position', (select count(*) from recruiting.positions where title = 'Test role') = 1);
-insert into recruiting.channel_spend (posting_id, period_start, period_end, spend) select id, current_date, current_date, 1 from recruiting.postings;
-select pg_temp.check('hr: can add spend', (select count(*) from recruiting.channel_spend) = 2);
+select pg_temp.check('hr: sees no ad spend (admins and advertisers only, 2026-12-04)', (select count(*) from recruiting.channel_spend) = 0);
+savepoint sp0;
+do $$ begin
+  insert into recruiting.channel_spend (posting_id, period_start, period_end, spend) select id, current_date, current_date, 1 from recruiting.postings;
+  raise notice 'UNEXPECTED: hr added spend';
+exception when insufficient_privilege then
+  raise notice 'expected: %', sqlerrm;
+end $$;
+rollback to sp0;
+select pg_temp.check('hr: spend insert was rejected', true);
+insert into recruiting.postings (position_id, channel, url) select id, 'craigslist', 'https://example.com/hr' from recruiting.positions where title = 'Test role';
+select pg_temp.check('hr: can still add a posting', (select count(*) from recruiting.postings where url = 'https://example.com/hr') = 1);
 select pg_temp.check('hr: cannot add a profile', not exists (
   select 1 from (select 1 where false) x) and (
   select count(*) from recruiting.profile_names) = 3);
@@ -86,12 +96,8 @@ exception when others then
 end $$;
 rollback to sp2;
 select pg_temp.check('hr: cannot write status_history directly', true);
-savepoint sp3;
-do $$ begin
-  delete from recruiting.applications where jotform_submission_id = '6000000000000000005';
-end $$;
-select pg_temp.check('hr: delete of application is silently filtered', (select count(*) from recruiting.applications) = 5);
-rollback to sp3;
+delete from recruiting.applications where jotform_submission_id = '6000000000000000005';
+select pg_temp.check('hr: can delete an application (2026-12-04)', (select count(*) from recruiting.applications) = 4);
 rollback;
 
 -- ----- manager -----------------------------------------------------------------------------
@@ -494,15 +500,18 @@ select pg_temp.check('schema: eight report_* views, all security_barrier',
 select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
 select pg_temp.check('hr: source/stage report counts every seeded application', (select sum(applications) from recruiting.report_applications_by_source_stage) = 5);
 select pg_temp.check('hr: time in stage has a row per stage (eight plus Archived)', (select count(*) from recruiting.report_time_in_stage) = 9);
-select pg_temp.check('hr: spend by channel by month shows the seeded month', (select spend from recruiting.report_spend_by_channel_month where channel = 'indeed') = 240.00);
+select pg_temp.check('hr: spend by channel by month is empty for HR (costs are admin and advertiser)', (select count(*) from recruiting.report_spend_by_channel_month) = 0);
 select pg_temp.check('hr: funnel counts Priya as reaching Interview',
   (select applications from recruiting.report_position_funnel f join recruiting.positions p on p.id = f.position_id where p.title = 'Irrigation Service Technician' and f.stage_name = 'Interview' and f.source = 'Rexius.com') = 1);
 select pg_temp.check('hr: funnel never lists Not selected or Withdrawn', (select count(*) from recruiting.report_position_funnel f join recruiting.stages s on s.id = f.stage_id where s.is_terminal and not s.is_hired) = 0);
-select pg_temp.check('hr: cost by channel has one row per channel', (select count(*) from recruiting.report_cost_by_channel) = 6);
-select pg_temp.check('hr: cost per applicant on indeed = 240 / 2', (select cost_per_applicant from recruiting.report_cost_by_channel where channel = 'indeed') = 120.00);
+select pg_temp.check('hr: cost by channel is empty for HR', (select count(*) from recruiting.report_cost_by_channel) = 0);
 select pg_temp.check('hr: offer acceptance is empty on the seed', (select count(*) from recruiting.report_offer_acceptance) = 0);
 select pg_temp.check('hr: time to fill has a row per opening (17 current + 1 past season in the seed)', (select count(*) from recruiting.report_time_to_fill) = 18);
 select pg_temp.check('hr: seasonality totals the seed', (select sum(applications) from recruiting.report_seasonality) = 5);
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+select pg_temp.check('admin: spend by channel by month shows the seeded month', (select spend from recruiting.report_spend_by_channel_month where channel = 'indeed') = 240.00);
+select pg_temp.check('admin: cost by channel has one row per channel', (select count(*) from recruiting.report_cost_by_channel) = 6);
+select pg_temp.check('admin: cost per applicant on indeed = 240 / 2', (select cost_per_applicant from recruiting.report_cost_by_channel where channel = 'indeed') = 120.00);
 select pg_temp.check('hr: no report column carries notes, answers or pay',
   (select count(*) from information_schema.columns where table_schema = 'recruiting' and table_name like 'report\_%' and column_name in ('notes', 'answers', 'pay_min', 'pay_max', 'tags', 'email', 'phone')) = 0);
 rollback;
@@ -909,7 +918,7 @@ rollback;
 begin;
 select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
 select pg_temp.check('hr: reads the seeded applicant summaries', (select count(*) from recruiting.applicant_summaries) = 2);
-select pg_temp.check('hr: reads translation usage', (select count(*) from recruiting.message_translations) = 1);
+select pg_temp.check('hr: sees no translation usage (Claude costs are admin only, 2026-12-04)', (select count(*) from recruiting.message_translations) = 0);
 select pg_temp.check('hr: a summary holds an HR-only translation', exists (select 1 from recruiting.applicant_summaries where translations @> '[{"key":"rexius_work","manager":false}]'));
 savepoint sp;
 do $$ begin
@@ -946,12 +955,13 @@ rollback to sp4;
 select pg_temp.check('hr: cannot add, change or remove summaries or usage (only the function writes them)',
   (select count(*) from recruiting.applicant_summaries) = 2
   and (select count(*) from recruiting.applicant_summaries where summary ->> 'overview' = 'edited') = 0
-  and (select count(*) from recruiting.message_translations) = 1);
+  and (select count(*) from recruiting.message_translations) = 0);
 rollback;
 
 begin;
 select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
 select pg_temp.check('admin: reads applicant summaries', (select count(*) from recruiting.applicant_summaries) = 2);
+select pg_temp.check('admin: reads translation usage', (select count(*) from recruiting.message_translations) = 1);
 select pg_temp.as_user('33333333-3333-3333-3333-333333333333');
 select pg_temp.check('manager: sees no applicant summaries', (select count(*) from recruiting.applicant_summaries) = 0);
 select pg_temp.check('manager: sees no translation usage', (select count(*) from recruiting.message_translations) = 0);
@@ -1549,4 +1559,137 @@ select pg_temp.as_user('33333333-3333-3333-3333-333333333333');
 update recruiting.documents set language = 'both' where id = 'dddddddd-0000-0000-0000-000000000001';
 select pg_temp.check('language: manager reads the tag but cannot change it',
   (select language from recruiting.documents where id = 'dddddddd-0000-0000-0000-000000000001') = 'es');
+rollback;
+
+-- ----- Roles, December 2026 (migrations 20261129000100 and 20261129000200) --------------------
+-- The seed has no advertiser, so each block makes the no-profile user (4444) one first.
+begin;
+insert into recruiting.profiles (user_id, role, name) values ('44444444-4444-4444-4444-444444444444', 'advertiser', 'Ad Person');
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+select pg_temp.check('advertiser: role is advertiser', recruiting.current_role() = 'advertiser');
+select pg_temp.check('advertiser: sees spend and works on ads, is not staff', recruiting.sees_spend() and recruiting.works_on_ads() and not recruiting.is_staff());
+select pg_temp.check('advertiser: reads ad spend', (select count(*) from recruiting.channel_spend) = 1);
+select pg_temp.check('advertiser: reads spend and cost reports',
+  (select spend from recruiting.report_spend_by_channel_month where channel = 'indeed') = 240.00
+  and (select cost_per_applicant from recruiting.report_cost_by_channel where channel = 'indeed') = 120.00);
+select pg_temp.check('advertiser: reads the source and funnel reports',
+  (select sum(applications) from recruiting.report_applications_by_source_stage) = 5
+  and (select count(*) from recruiting.report_position_funnel) > 0);
+select pg_temp.check('advertiser: no time-in-stage, offer, time-to-fill or seasonality report',
+  (select count(*) from recruiting.report_time_in_stage) + (select count(*) from recruiting.report_offer_acceptance)
+  + (select count(*) from recruiting.report_time_to_fill) + (select count(*) from recruiting.report_seasonality) = 0);
+select pg_temp.check('advertiser: reads applications only through the curated view',
+  (select count(*) from recruiting.applications) = 0 and (select count(*) from recruiting.applications_for_managers) = 5);
+select pg_temp.check('advertiser: no status, notes, contacts, offers, referrals or history',
+  (select count(*) from recruiting.application_status) + (select count(*) from recruiting.contacts) + (select count(*) from recruiting.offers)
+  + (select count(*) from recruiting.referrals) + (select count(*) from recruiting.status_history) = 0);
+select pg_temp.check('advertiser: no summaries, translation usage or suggestions',
+  (select count(*) from recruiting.applicant_summaries) + (select count(*) from recruiting.message_translations)
+  + (select count(*) from recruiting.position_suggestions) = 0);
+select pg_temp.check('advertiser: reads positions and postings', (select count(*) from recruiting.positions) = 27 and (select count(*) from recruiting.postings) = 1);
+insert into recruiting.postings (position_id, channel, url) select id, 'google_ads', 'https://example.com/ad' from recruiting.positions order by title limit 1;
+select pg_temp.check('advertiser: can add a posting', (select count(*) from recruiting.postings) = 2);
+insert into recruiting.channel_spend (posting_id, period_start, period_end, spend)
+  select id, '2026-11-01', '2026-11-30', 75 from recruiting.postings where url = 'https://example.com/ad';
+update recruiting.channel_spend set spend = 80 where spend = 75;
+select pg_temp.check('advertiser: can add and change spend', (select count(*) from recruiting.channel_spend where spend = 80) = 1);
+delete from recruiting.channel_spend where spend = 80;
+select pg_temp.check('advertiser: can remove spend', (select count(*) from recruiting.channel_spend) = 1);
+update recruiting.positions set department = 'Ads' where true;
+select pg_temp.check('advertiser: cannot change positions', (select count(*) from recruiting.positions where department = 'Ads') = 0);
+delete from recruiting.applications where true;
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+select pg_temp.check('advertiser: cannot delete applications', (select count(*) from recruiting.applications) = 5);
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+savepoint sp;
+do $$ begin
+  insert into recruiting.applications (origin, name, submitted_at) values ('manual', 'Walk In', now());
+  raise notice 'UNEXPECTED: advertiser added an application';
+exception when insufficient_privilege then
+  raise notice 'expected: %', sqlerrm;
+end $$;
+rollback to sp;
+savepoint sp2;
+do $$ begin
+  insert into recruiting.manager_feedback (application_id, manager_user_id, verdict) select id, '44444444-4444-4444-4444-444444444444', 'pass' from recruiting.applications_for_managers limit 1;
+  raise notice 'UNEXPECTED: advertiser left manager feedback';
+exception when insufficient_privilege then
+  raise notice 'expected: %', sqlerrm;
+end $$;
+rollback to sp2;
+select pg_temp.check('advertiser: cannot add applications or manager feedback', true);
+select pg_temp.check('advertiser: reads manager-level documents (rank 1)', recruiting.role_rank('advertiser') = recruiting.role_rank('manager'));
+select pg_temp.check('advertiser: no deletion log (admins only)', (select count(*) from recruiting.deleted_applications) = 0);
+rollback;
+
+-- HR and Claude costs; admins keep everything.
+begin;
+select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
+select pg_temp.check('hr: does not see spend, still works on ads and reads the source report',
+  not recruiting.sees_spend() and recruiting.works_on_ads() and (select sum(applications) from recruiting.report_applications_by_source_stage) = 5);
+select pg_temp.as_user('33333333-3333-3333-3333-333333333333');
+select pg_temp.check('manager: no spend, cannot add postings', not recruiting.sees_spend() and not recruiting.works_on_ads());
+savepoint sp;
+do $$ begin
+  insert into recruiting.postings (position_id, channel) select id, 'other' from recruiting.positions limit 1;
+  raise notice 'UNEXPECTED: manager added a posting';
+exception when insufficient_privilege then
+  raise notice 'expected: %', sqlerrm;
+end $$;
+rollback to sp;
+select pg_temp.check('manager: posting insert was rejected', (select count(*) from recruiting.postings) = 1);
+rollback;
+
+-- Deleting an application records its files for the purge and keeps it out of the import.
+begin;
+insert into recruiting.application_files (application_id, storage_path, original_name, kind)
+  select id, 'applications/' || (select jotform_form_id from recruiting.forms f where f.id = a.form_id) || '/' || a.jotform_submission_id || '/resume.pdf', 'resume.pdf', 'resume'
+  from recruiting.applications a where a.jotform_submission_id = '6000000000000000005';
+select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
+delete from recruiting.applications where jotform_submission_id = '6000000000000000005';
+reset role;
+select pg_temp.check('delete: hr deleted it and the deletion is logged with who and the folder',
+  (select count(*) from recruiting.deleted_applications d where d.jotform_submission_id = '6000000000000000005'
+     and d.deleted_by = '22222222-2222-2222-2222-222222222222' and d.folder like 'applications/%/6000000000000000005'
+     and d.file_paths[1] like '%/resume.pdf' and d.files_purged_at is null) = 1);
+select pg_temp.check('delete: the submission is kept out of the webhook and backfill',
+  exists (select 1 from recruiting.purged_submissions where jotform_submission_id = '6000000000000000005'));
+select pg_temp.check('delete: status, files and history cascaded',
+  (select count(*) from recruiting.application_files where storage_path like '%6000000000000000005%') = 0);
+select pg_temp.check('delete: the log holds no name or contact column',
+  (select count(*) from information_schema.columns where table_schema = 'recruiting' and table_name = 'deleted_applications'
+     and column_name in ('name', 'email', 'phone', 'answers')) = 0);
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+select pg_temp.check('delete: admin reads the deletion log', (select count(*) from recruiting.deleted_applications) = 1);
+select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
+select pg_temp.check('delete: hr does not read the deletion log', (select count(*) from recruiting.deleted_applications) = 0);
+rollback;
+
+begin;
+insert into recruiting.applications (origin, name, submitted_at) values ('manual', 'Paper Person', now());
+delete from recruiting.applications where name = 'Paper Person';
+select pg_temp.check('delete: a paper application logs manual/<id> and adds nothing to purged_submissions',
+  (select folder ~ '^manual/[0-9a-f-]{36}$' and jotform_submission_id is null from recruiting.deleted_applications where origin = 'manual'));
+rollback;
+
+-- Review notes from the Security chat (2026-12-04).
+begin;
+select pg_temp.as_user('33333333-3333-3333-3333-333333333333');
+delete from recruiting.applications where true;
+reset role;
+select pg_temp.check('manager: cannot delete applications', (select count(*) from recruiting.applications) = 5);
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+savepoint sp;
+do $$ begin
+  delete from recruiting.application_files where true;
+  raise notice 'UNEXPECTED: admin deleted a file row on its own';
+exception when insufficient_privilege then
+  raise notice 'expected: %', sqlerrm;
+end $$;
+rollback to sp;
+select pg_temp.check('admin: cannot delete a single file row from the browser (bytes would stay in Storage)', true);
+select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
+select pg_temp.check('hr: no channel_spend rows and both cost views empty',
+  (select count(*) from recruiting.channel_spend) + (select count(*) from recruiting.report_spend_by_channel_month)
+  + (select count(*) from recruiting.report_cost_by_channel) = 0);
 rollback;
