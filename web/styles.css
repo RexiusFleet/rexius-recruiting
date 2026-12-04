@@ -143,6 +143,14 @@ td.pos { max-width: 260px; }
 .lead-box.on { border: 1px solid var(--line); border-left: 3px solid var(--warn-ink); border-radius: var(--radius); padding: 8px 10px; }
 .lead-head { font-weight: 600; margin-bottom: 6px; }
 .lead-box .hint { margin: 4px 0 6px; }
+/* Follow-up dates (2026-12-04) */
+.follow { display: inline-block; margin-left: 6px; font-size: var(--fs-xs); font-weight: 600; color: var(--accent); border: 1px solid currentColor; padding: 0 5px; border-radius: var(--radius-sm); }
+.follow-box { margin: 2px 0 10px; }
+.follow-box.on { border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: var(--radius); padding: 8px 10px; }
+.follow-box.due { background: var(--accent-soft); }
+.follow-box .hint { margin: 2px 0 6px; }
+.follow-box .row { align-items: flex-end; }
+.follow-quick { display: flex; gap: 10px; flex-wrap: wrap; padding-bottom: 8px; }
 .wait { display: inline-block; margin-left: 6px; font-size: var(--fs-xs); font-weight: 600; color: var(--warn-ink); border: 1px solid currentColor; padding: 0 5px; border-radius: var(--radius-sm); }
 .dup { display: inline-block; margin-left: 6px; font-size: var(--fs-xs); color: var(--warn-ink); background: var(--warn-bg); padding: 1px 6px; border-radius: var(--radius-sm); }
 .status-select { padding: 4px 26px 4px 8px; border: 1px solid var(--line-strong); border-radius: var(--radius-pill); background: var(--panel); font-size: var(--fs-sm); appearance: none; -webkit-appearance: none; background-image: linear-gradient(45deg, transparent 50%, var(--mute) 50%), linear-gradient(135deg, var(--mute) 50%, transparent 50%); background-position: calc(100% - 13px) 50%, calc(100% - 9px) 50%; background-size: 4px 4px, 4px 4px; background-repeat: no-repeat; }

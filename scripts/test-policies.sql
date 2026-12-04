@@ -1791,3 +1791,48 @@ delete from recruiting.applications where id = pg_temp.app(1);
 select pg_temp.check('notes: deleting the application deletes its notes',
   (select count(*) from recruiting.application_notes where body = 'Called back, prefers afternoons.') = 0);
 rollback;
+
+-- ----- Follow-up dates (20261202000100) -----------------------------------------------------
+-- application_status.follow_up_*: admin and HR set and clear a follow-up; the trigger stamps who
+-- and when, refuses a new date in the past or over a year ahead, keeps a passed date while only
+-- the note changes, and blanks everything when the date is cleared; the manager view has none.
+begin;
+select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
+update recruiting.application_status set follow_up_on = (now() at time zone 'America/Los_Angeles')::date + 3,
+  follow_up_note = '  Call back about times  ', follow_up_set_by = '11111111-1111-1111-1111-111111111111', follow_up_set_at = now() - interval '9 days'
+  where application_id = pg_temp.app(1);
+select pg_temp.check('follow-up: hr sets one, stamped with their id and now, note trimmed',
+  (select follow_up_set_by = '22222222-2222-2222-2222-222222222222' and follow_up_set_at > now() - interval '1 minute' and follow_up_note = 'Call back about times'
+     from recruiting.application_status where application_id = pg_temp.app(1)));
+savepoint sp;
+do $$ begin
+  update recruiting.application_status set follow_up_on = (now() at time zone 'America/Los_Angeles')::date - 1 where application_id = pg_temp.app(2);
+  raise notice 'UNEXPECTED: a follow-up was set in the past';
+exception when check_violation then raise notice 'expected: %', sqlerrm; end $$;
+rollback to sp;
+do $$ begin
+  update recruiting.application_status set follow_up_on = (now() at time zone 'America/Los_Angeles')::date + 400 where application_id = pg_temp.app(2);
+  raise notice 'UNEXPECTED: a follow-up was set over a year ahead';
+exception when check_violation then raise notice 'expected: %', sqlerrm; end $$;
+rollback to sp;
+select pg_temp.check('follow-up: a date in the past or over a year ahead is refused',
+  (select follow_up_on is null from recruiting.application_status where application_id = pg_temp.app(2)));
+reset role;
+select set_config('request.jwt.claims', '', true);
+alter table recruiting.application_status disable trigger application_status_keep_follow_up_fields;
+update recruiting.application_status set follow_up_on = (now() at time zone 'America/Los_Angeles')::date - 2 where application_id = pg_temp.app(1);
+alter table recruiting.application_status enable trigger application_status_keep_follow_up_fields;
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+update recruiting.application_status set follow_up_note = 'Left a voicemail, try again' where application_id = pg_temp.app(1);
+select pg_temp.check('follow-up: a passed date stays while the note changes, restamped to the editor',
+  (select follow_up_on < (now() at time zone 'America/Los_Angeles')::date and follow_up_set_by = '11111111-1111-1111-1111-111111111111'
+     from recruiting.application_status where application_id = pg_temp.app(1)));
+update recruiting.application_status set stage_id = stage_id where application_id = pg_temp.app(1);
+select pg_temp.check('follow-up: an unrelated update keeps it', (select follow_up_note = 'Left a voicemail, try again' from recruiting.application_status where application_id = pg_temp.app(1)));
+update recruiting.application_status set follow_up_on = null where application_id = pg_temp.app(1);
+select pg_temp.check('follow-up: clearing the date blanks the note and stamps',
+  (select follow_up_note is null and follow_up_set_by is null and follow_up_set_at is null from recruiting.application_status where application_id = pg_temp.app(1)));
+reset role;
+select pg_temp.check('follow-up: the manager view carries no follow-up column',
+  not exists (select 1 from information_schema.columns where table_schema = 'recruiting' and table_name = 'applications_for_managers' and column_name like 'follow_up%'));
+rollback;

@@ -2200,6 +2200,38 @@ by the admin was counted by the live list within a minute; 383 policy checks pas
 the 24-hour limit, the author stamp, the empty old column and the advertiser, manager and
 password-only checks.
 
+## What the follow-up dates created
+
+Migration `20261202000100_follow_ups.sql` and `web/` (2026-12-04, branch
+`claude/applications-follow-ups`). Apply the migration with `npm run db:migrate` before the
+`web/` change merges; no function to deploy.
+
+An application can carry one follow-up: a day to come back to it and, optionally, what to do
+("Call back about interview times"). Admin and HR only, like the rest of the review.
+
+- **Columns** on `application_status`: `follow_up_on` (date, Oregon calendar), `follow_up_note`
+  (up to 300 characters), `follow_up_set_by` and `follow_up_set_at`. The trigger
+  `keep_follow_up_fields` stamps who set or changed it and when, refuses a new date in the past
+  or more than a year ahead (a date that has passed may stay while only the note changes), and
+  clears the note and stamps when the date is cleared. The manager view carries none of them.
+- **Drawer**: under Tags, **+ Set a follow-up** opens a date (with Tomorrow, In a week, In two
+  weeks) and a "What to do" box. Once set it shows the date and note, who set it, and **Done**
+  (clears it) and **Change**. Done records nothing else: log the call in the contact log or
+  add a note if it matters later.
+- **List**: from its date on, an application shows a **Follow up** marker by the name (the
+  tooltip has the date and note) and counts towards **Follow-ups due** under Other in the
+  filter rail, until someone presses Done. The sort **Follow-up date** puts the soonest first
+  and applications without one last.
+- **CSV** (admin and HR) adds "Follow up on" and "Follow-up".
+
+Nothing happens on its own when the day comes: no email, no stage change. A good lead's
+"Revisit around" date is separate and stays with the lead flag.
+
+Checked on the local stack on 2026-12-04: an application with a follow-up due yesterday showed
+the marker and was counted and filtered; Change with In a week moved it to next week and the
+marker went; Done cleared it; 389 policy checks pass, including the date limits, the stamps and
+the empty manager view.
+
 ## Manual steps in Supabase (do these in order)
 
 You need: a terminal with Node 22 or newer (the Supabase CLI runs through `npx`; the
