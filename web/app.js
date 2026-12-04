@@ -71,6 +71,7 @@
   var sort = { key: "date", dir: "desc" };
   var selectedId = null;
   var shown = SHOW_STEP;
+  var picked = Object.create(null);  // application ids ticked for a bulk stage change (staff)
   var lastLoaded = null;
   var loading = false;
   var notesTimer = null;
@@ -79,7 +80,7 @@
   var $ = function (id) { return document.getElementById(id); };
   var el = function (tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 
-  function emptyFilters() { return { q: "", forms: {}, locs: {}, pos: {}, src: {}, stages: {}, from: "", to: "", resumeOnly: false, dupOnly: false, leadOnly: false, showArchived: false }; }
+  function emptyFilters() { return { q: "", forms: {}, locs: {}, pos: {}, src: {}, sent: {}, tags: {}, stages: {}, from: "", to: "", resumeOnly: false, dupOnly: false, leadOnly: false, showArchived: false }; }
 
   // ---------- Text helpers ----------
   function toText(v) {
@@ -353,7 +354,7 @@
     onSession(res.data ? res.data.session : null);
   }
   function resetData() {
-    apps = []; appById = {}; selectedId = null; filters = emptyFilters(); shown = SHOW_STEP; lastLoaded = null;
+    apps = []; appById = {}; selectedId = null; filters = emptyFilters(); shown = SHOW_STEP; lastLoaded = null; picked = Object.create(null);
     $("rows").innerHTML = ""; $("pipeline").innerHTML = ""; $("meta").textContent = "Loading…"; $("showArchived").checked = false; $("leadOnly").checked = false;
     // The next sign-in may be a different role: every page drops what it cached.
     Object.keys(pages).forEach(function (n) { if (pages[n].reset) pages[n].reset(); });
@@ -733,6 +734,20 @@
     checkList($("f-loc"), uniqCounts("location"), filters.locs);
     checkList($("f-pos"), uniqCounts("positionText").slice(0, 40), filters.pos);
     checkList($("f-src"), uniqCounts("source").slice(0, 25), filters.src);
+    // "Sent to" is typed by hand, so the same person can appear under two spellings; the list
+    // shows them as typed. (blank) is the applications not sent to anyone.
+    var sent = uniqCounts("assignedTo");
+    var anySent = sent.some(function (it) { return it.v !== "(blank)"; });
+    $("h-sent").hidden = $("f-sent").hidden = !anySent;
+    checkList($("f-sent"), anySent ? sent.slice(0, 30) : [], filters.sent);
+    var tags = tagCounts();
+    $("h-tag").hidden = $("f-tag").hidden = !tags.length;
+    checkList($("f-tag"), tags.slice(0, 30), filters.tags);
+  }
+  function tagCounts() {
+    var m = Object.create(null);
+    apps.forEach(function (a) { (a.tags || []).forEach(function (t) { m[t] = (m[t] || 0) + 1; }); });
+    return Object.keys(m).sort(function (a, b) { return m[b] - m[a] || a.localeCompare(b); }).map(function (k) { return { v: k, n: m[k] }; });
   }
   function hasAny(o) { for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k)) return true; return false; }
   function isArchived(a) { return archiveId !== null && a.stageId === archiveId; }
@@ -750,7 +765,7 @@
   // filters would have matched (a search for a name that only exists in Archived still gets a hint).
   function applyFilters(withArchived) {
     var q = filters.q.trim().toLowerCase();
-    var fF = hasAny(filters.forms), fL = hasAny(filters.locs), fP = hasAny(filters.pos), fS = hasAny(filters.src), fSt = hasAny(filters.stages);
+    var fF = hasAny(filters.forms), fL = hasAny(filters.locs), fP = hasAny(filters.pos), fS = hasAny(filters.src), fSent = hasAny(filters.sent), fTag = hasAny(filters.tags), fSt = hasAny(filters.stages);
     var hide = !withArchived && archivedHidden();
     return apps.filter(function (a) {
       if (hide && isArchived(a)) return false;
@@ -759,6 +774,8 @@
       if (fL && !filters.locs[a.location || "(blank)"]) return false;
       if (fP && !filters.pos[a.positionText || "(blank)"]) return false;
       if (fS && !filters.src[a.source || "(blank)"]) return false;
+      if (fSent && !filters.sent[a.assignedTo || "(blank)"]) return false;
+      if (fTag && !(a.tags || []).some(function (t) { return filters.tags[t]; })) return false;
       if (fSt && !filters.stages[a.stageId]) return false;
       if (filters.from && a.dateKey < filters.from) return false;
       if (filters.to && a.dateKey > filters.to) return false;
@@ -913,9 +930,23 @@
     if (hiddenMatches) emptyText = (base ? "No applications match these filters." : "Every application is archived.") + " " + hiddenMatches.toLocaleString() + " archived " + (hiddenMatches === 1 ? "application matches" : "applications match") + ". Tick “Include archived” to see " + (hiddenMatches === 1 ? "it" : "them") + ".";
     $("empty").textContent = emptyText;
     var frag = document.createDocumentFragment();
-    rows.slice(0, shown).forEach(function (a) {
-      var tr = el("tr", a.id === selectedId ? "selected" : "");
+    var visible = rows.slice(0, shown);
+    // Only applications on screen can stay ticked: a filter change or a smaller page drops the
+    // rest, so a bulk move never touches a row nobody can see.
+    var onScreen = Object.create(null);
+    visible.forEach(function (a) { onScreen[a.id] = true; });
+    Object.keys(picked).forEach(function (id) { if (!onScreen[id]) delete picked[id]; });
+    visible.forEach(function (a) {
+      var tr = el("tr", (a.id === selectedId ? "selected" : "") + (picked[a.id] ? " picked" : ""));
       tr.dataset.id = a.id;
+      if (staff) {
+        var tdC = el("td", "col-sel");
+        var cb = el("input"); cb.type = "checkbox"; cb.checked = !!picked[a.id];
+        cb.setAttribute("aria-label", "Select " + a.name);
+        tdC.addEventListener("click", function (e) { e.stopPropagation(); if (e.target !== cb) cb.click(); });
+        cb.addEventListener("change", function () { if (cb.checked) picked[a.id] = true; else delete picked[a.id]; tr.classList.toggle("picked", cb.checked); updateBulk(visible); });
+        tdC.appendChild(cb); tr.appendChild(tdC);
+      }
       var tdN = el("td", "name");
       tdN.appendChild(document.createTextNode(a.name));
       if (a.dups && a.dups.length) { var dup = el("span", "dup", "×" + (a.dups.length + 1)); dup.title = "Applied " + (a.dups.length + 1) + " times (same email or phone)"; tdN.appendChild(dup); }
@@ -936,8 +967,61 @@
       frag.appendChild(tr);
     });
     tbody.appendChild(frag);
+    updateBulk(visible);
     var more = $("moreBtn");
     if (rows.length > shown) { more.hidden = false; more.textContent = "Show " + Math.min(SHOW_STEP, rows.length - shown) + " more (" + (rows.length - shown).toLocaleString() + " remaining)"; } else more.hidden = true;
+  }
+
+  // ---------- Bulk stage change (staff) ----------
+  // Tick applications in the list, pick a stage, Move. One update per 100 applications; the
+  // status trigger writes a status_history row for each, as for a change made one at a time.
+  function updateBulk(visible) {
+    if (!staff) return;
+    var ids = Object.keys(picked), n = ids.length;
+    $("appBulk").hidden = !n;
+    $("appBulkCount").textContent = n + (n === 1 ? " application selected" : " applications selected");
+    var all = $("pickAll");
+    all.checked = n > 0 && n === visible.length;
+    all.indeterminate = n > 0 && n < visible.length;
+    var sel = $("appBulkStage"), keep = sel.value;
+    if (sel.options.length !== stages.length + 1) {
+      sel.innerHTML = "";
+      var o0 = el("option", null, "Choose a stage…"); o0.value = ""; sel.appendChild(o0);
+      stages.forEach(function (s) { var o = el("option", null, s.name); o.value = String(s.id); sel.appendChild(o); });
+      sel.value = keep;
+    }
+  }
+  function pickAllShown(on) {
+    var visible = sortRows(applyFilters()).slice(0, shown);
+    picked = Object.create(null);
+    if (on) visible.forEach(function (a) { picked[a.id] = true; });
+    render();
+  }
+  async function bulkMove() {
+    var stageId = parseInt($("appBulkStage").value, 10);
+    if (!stageById[stageId]) { notice("Pick the stage to move the selected applications to."); return; }
+    var ids = Object.keys(picked).filter(function (id) { return appById[id] && appById[id].stageId !== stageId; });
+    var already = Object.keys(picked).length - ids.length;
+    if (!ids.length) { notice("The selected applications are already in " + stageName(stageId) + "."); return; }
+    if (!confirm("Move " + ids.length + (ids.length === 1 ? " application" : " applications") + " to " + stageName(stageId) + "?" + (already ? " (" + already + " already there stay as they are.)" : "") + "\n\nEach one gets its own line in the stage history. To undo, move them back the same way.")) return;
+    var btn = $("appBulkApply"); btn.disabled = true; btn.textContent = "Moving…";
+    var moved = 0, failed = null;
+    for (var i = 0; i < ids.length && !failed; i += 100) {
+      var chunk = ids.slice(i, i + 100);
+      var r = await sb.from("application_status").update({ stage_id: stageId, updated_by: session.user.id }).in("application_id", chunk).select(STATUS_BACK);
+      if (r.error) { failed = r.error; break; }
+      (r.data || []).forEach(function (row) {
+        var a = appById[row.application_id]; if (!a) return;
+        a.stageId = stageId; a.stageSince = new Date(); a.statusAt = row.updated_at;
+        delete picked[a.id]; moved++;
+      });
+    }
+    btn.disabled = false; btn.textContent = "Move";
+    render(); if (selectedId && appById[selectedId]) renderDrawer();
+    if (failed) notice("Moved " + moved + " of " + ids.length + ". The rest were not moved: " + errText(failed), "Reload", loadApps);
+    else if (moved < ids.length) notice("Moved " + moved + " of " + ids.length + ". The others may have been removed, or your access has changed.", "Reload", loadApps);
+    else { picked = Object.create(null); render(); var done = "Moved " + moved + (moved === 1 ? " application" : " applications") + " to " + stageName(stageId) + ".";
+      notice(done); setTimeout(function () { if ($("noticeText").textContent === done) clearNotice(); }, 6000); }
   }
 
   // ---------- Drawer ----------
@@ -1792,6 +1876,9 @@
     buildFilterOptions(); shown = SHOW_STEP; render();
   });
   $("moreBtn").addEventListener("click", function () { shown += SHOW_STEP; render(); });
+  $("pickAll").addEventListener("change", function () { pickAllShown(this.checked); });
+  $("appBulkClear").addEventListener("click", function () { pickAllShown(false); });
+  $("appBulkApply").addEventListener("click", bulkMove);
   $("toggleFilters").addEventListener("click", function () { $("filters").classList.toggle("open"); });
   // Header "More" menu. Only narrow screens show the toggle (styles.css); wide screens show the items as plain buttons.
   var moreMenu = $("moreMenu"), menuBtn = $("menuBtn");

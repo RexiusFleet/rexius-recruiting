@@ -156,6 +156,10 @@
       <div class="opt-list" id="f-pos"></div>
       <h2>Heard about us from</h2>
       <div class="opt-list" id="f-src"></div>
+      <h2 id="h-sent">Sent to</h2>
+      <div class="opt-list" id="f-sent"></div>
+      <h2 class="staff-only" id="h-tag">Tags</h2>
+      <div class="opt-list staff-only" id="f-tag"></div>
       <h2>Applied between</h2>
       <div class="daterange"><input type="date" id="from" aria-label="From"><input type="date" id="to" aria-label="To"></div>
       <h2>Other</h2>
@@ -181,7 +185,7 @@
       <div id="tableWrap" style="overflow-x:auto">
         <table id="table" hidden>
           <thead><tr>
-            <th>Applicant</th><th>Applied</th><th class="col-loc">Location</th><th>Position</th><th class="col-src">Source</th><th>Status</th><th>Files</th>
+            <th class="col-sel staff-only"><input type="checkbox" id="pickAll" aria-label="Select every application shown"></th><th>Applicant</th><th>Applied</th><th class="col-loc">Location</th><th>Position</th><th class="col-src">Source</th><th>Status</th><th>Files</th>
           </tr></thead>
           <tbody id="rows"></tbody>
         </table>
@@ -189,6 +193,12 @@
       <div class="skel" id="skel">Loading applications…</div>
       <div class="empty" id="empty" hidden></div>
       <button class="btn more" id="moreBtn" type="button" hidden></button>
+      <div class="bulkbar staff-only" id="appBulk" role="region" aria-label="Change the stage of the selected applications" hidden>
+        <span id="appBulkCount" aria-live="polite"></span>
+        <label>Move to <select id="appBulkStage"></select></label>
+        <button class="btn small primary" id="appBulkApply" type="button">Move</button>
+        <button class="linkbtn" id="appBulkClear" type="button">Clear selection</button>
+      </div>
     </main>
   </div>
   </div>

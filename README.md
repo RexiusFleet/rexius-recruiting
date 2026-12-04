@@ -2078,6 +2078,29 @@ Expect `"imported":1` the first time (Test Missed) and `"imported":0` after that
 header 401. Delete Test Missed in the tracker and run it again: it stays deleted. Checked this
 way on 2026-12-04, along with the three notices.
 
+## What the application filters and bulk change created
+
+`web/` only (2026-12-04, branch `claude/applications-filters-bulk`); nothing to apply or deploy
+before merging.
+
+- **Sent to filter.** Lists the names typed in "Sent to / hiring manager" in the drawer, as
+  typed, with counts; "(blank)" is the applications not sent to anyone. Because the name is free
+  text, "Mike" and "Mike R." show as two entries. The section is hidden until something has been
+  sent. Managers and advertisers see it too, since the curated view carries the name.
+- **Tags filter** (admin and HR, who are the only ones who see tags). An application matches if
+  it has any of the ticked tags.
+- **Bulk stage change** (admin and HR). Tick applications in the list (or the box in the header
+  for every application shown), pick a stage in the bar under the list and press **Move**. The
+  confirm names how many move and where. Applications already in that stage are left alone.
+  Each moved application gets its own line in the stage history, exactly as if it had been moved
+  by hand, so the time-in-stage and funnel reports are unchanged; to undo, select them again and
+  move them back. Only applications on screen stay ticked: searching, filtering or sorting so a
+  ticked row leaves the list unticks it. The tick column is hidden on phones.
+
+Checked on the local stack on 2026-12-04: the two filters, a two-application move with its two
+`status_history` rows written under the HR user, unticking on a narrowed search, and the phone
+layout.
+
 ## Manual steps in Supabase (do these in order)
 
 You need: a terminal with Node 22 or newer (the Supabase CLI runs through `npx`; the
