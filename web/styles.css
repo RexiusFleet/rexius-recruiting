@@ -176,6 +176,12 @@ td.att a, td.att button { text-decoration: none; background: none; border: 0; pa
 .log { list-style: none; padding: 0; margin: 0 0 10px; display: grid; gap: 8px; }
 .log li { font-size: var(--fs-sm); }
 .log .when { color: var(--mute); font-size: var(--fs-xs); }
+/* Notes log in the drawer (2026-12-04) */
+.notes .note-acts { display: flex; align-items: center; gap: 8px; margin: 6px 0 10px; flex-wrap: wrap; }
+.notes .note-acts .hint { font-size: var(--fs-xs); }
+.notes .note-body { white-space: pre-wrap; overflow-wrap: anywhere; }
+.notes .log li textarea { width: 100%; margin-top: 4px; }
+.notes .when .link { font-size: inherit; }
 .answers { display: grid; gap: 10px; }
 .answers .q { font-size: var(--fs-sm); color: var(--mute); }
 .answers .a { white-space: pre-wrap; overflow-wrap: anywhere; }

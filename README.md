@@ -1701,10 +1701,10 @@ The second batch from the 2026-11-26 review (branch `claude/review-fixes-2`, mig
   details were purged more than two days ago and that still have files. Above zero, admin and hr
   see a notice at sign-in: the daily file purge is not getting through. Check **Edge Functions →
   recruiting-retention → Logs** and the two vault secrets from step 15.
-- **Notes are not overwritten** (`web/app.js`). A notes save goes through only if nobody changed
-  the application since the page read it. If someone changed something else, it retries; if the
-  notes themselves changed, it stops with a notice and saves nothing more from that copy until
-  Reload. A save that matches no row is reported instead of showing "Saved".
+- **Notes are not overwritten.** Since 2026-12-04 each note is its own row in
+  `application_notes` (README "What the notes log created"), so two people writing at once
+  each add a note and nobody's text replaces anybody else's. A status save that matches no row
+  is reported instead of showing "Saved".
 - **Careers sync write order** (`recruiting-careers-sync`). Positions and postings are written
   first and the page table last, and only when those succeeded, so a failed position update is
   retried by the next run instead of being lost.
@@ -2162,6 +2162,43 @@ sent, assigned or moved automatically.
 Checked on the local stack on 2026-12-04: an application six days in Applied and one twelve
 days in Interview were marked and filtered, Waiting longest put them first, and moving one to
 Reviewed cleared its marker.
+
+## What the notes log created
+
+Migration `20261201000100_application_notes.sql` and `web/` (2026-12-04, branch
+`claude/applications-notes-log`). Apply the migration with `npm run db:migrate` before the
+`web/` change merges; no function to deploy.
+
+Notes on an application used to be one box (`application_status.notes`) that everyone in HR
+typed into, with no name or date. They are now a log:
+
+- **Table `recruiting.application_notes`**: one row per note with the text (up to 4,000
+  characters from the drawer), who wrote it, their name at the time (`author_name`, so the log
+  reads right after a user is removed), when, and `edited_at` if it was corrected. The trigger
+  `application_notes_stamp` sets the author and time from the session; the browser cannot set
+  them, and an update can change only the text.
+- **Who**: admin and HR read and add notes, as before; advertisers and managers see none, and
+  no view or report carries them. Only the writer can correct or delete a note, and only for
+  24 hours after writing it; after that it stands. Notes go when the application is deleted;
+  the six-month contact purge leaves them, as it left the old box.
+- **The old box**: what was in it was moved into the log as one note per application, marked
+  "Earlier notes", dated when the status was last saved and with no author (the old box never
+  recorded one). The column is then emptied and a check keeps it empty, so the page published
+  before this change gets an error rather than saving text nobody would see. A later migration
+  can drop the column.
+- **Drawer**: under Tags, a box and **Add note** (or Ctrl+Enter), then the notes newest first
+  with date and name; the writer's own recent notes have **Edit** and **Delete**. Text typed
+  and not added yet stays in the box while the page is open, also after closing the drawer.
+- **Search** also looks in note text. **CSV** puts every note in the Notes column, oldest
+  first, one per line as "date name: text".
+- **Live list**: notes added by someone else since the list was loaded are counted ("N new
+  notes by someone else").
+
+Checked on the local stack on 2026-12-04: the seeded note showed as Earlier notes and was found
+by search; HR added a two-line note, corrected it (marked edited) and deleted it; a note added
+by the admin was counted by the live list within a minute; 383 policy checks pass, including
+the 24-hour limit, the author stamp, the empty old column and the advertiser, manager and
+password-only checks.
 
 ## Manual steps in Supabase (do these in order)
 
