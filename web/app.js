@@ -423,7 +423,7 @@
     await loadRefs();
     route();
     await loadApps();
-    if (staff) checkRetention();
+    if (staff) checkRetention().then(checkIntake);
   }
   // The six-month file purge runs from a daily job nobody watches. If applications are overdue
   // for it, say so once per sign-in rather than let files sit past their date unnoticed.
@@ -431,6 +431,40 @@
     var r = await sb.rpc("retention_backlog");
     if (r.error || !(r.data > 0) || !$("notice").hidden) return;
     notice(r.data + (r.data === 1 ? " application is" : " applications are") + " past the six-month file purge and still " + (r.data === 1 ? "has" : "have") + " files stored. The daily purge job is not getting through; tell an admin (README, \"What the review hardening created\").");
+  }
+
+  // The hourly Jotform check (Edge Function recruiting-jotform-check) catches what the webhook
+  // misses. Nobody watches its runs, so once per sign-in say so when it has stopped working, when
+  // its last run could not import a submission or copy a file, or (admins only) when it had to
+  // import applications the webhook never delivered.
+  var CHECK_STALE_HOURS = 6;
+  async function checkIntake() {
+    var r = await sb.from("jotform_check_runs").select("id, ran_at, finished_at, ok, imported, problems").order("ran_at", { ascending: false }).limit(30);
+    if (r.error || !r.data || !r.data.length || !$("notice").hidden) return;
+    var runs = r.data, readme = " (README, \"What the Jotform check created\").";
+    var lastOk = runs.find(function (x) { return x.ok && x.finished_at; });
+    var staleBefore = Date.now() - CHECK_STALE_HOURS * 3600000;
+    if (!lastOk || new Date(lastOk.ran_at).getTime() < staleBefore) {
+      notice("The hourly Jotform check has not had a successful run " + (lastOk ? "since " + fmtDateTime(new Date(lastOk.ran_at)) : "yet") + ", so an application the webhook misses would not be caught. Tell an admin" + readme);
+      return;
+    }
+    var latest = runs.find(function (x) { return x.finished_at; });
+    var probs = ((latest && latest.problems) || []).filter(function (p) { return p.kind === "file" || p.kind === "import"; });
+    if (probs.length) {
+      var files = probs.filter(function (p) { return p.kind === "file"; }), subs = probs.length - files.length;
+      var who = [];
+      files.forEach(function (p) { var a = appById[p.application_id]; var n = a ? a.name : "an application"; if (who.indexOf(n) < 0) who.push(n); });
+      var parts = [];
+      if (files.length) parts.push(files.length + (files.length === 1 ? " file" : " files") + " could not be copied from Jotform (" + who.slice(0, 3).join(", ") + (who.length > 3 ? " and others" : "") + ")");
+      if (subs) parts.push(subs + (subs === 1 ? " submission" : " submissions") + " could not be imported");
+      var first = files.length && appById[files[0].application_id];
+      notice(parts.join(" and ") + ". The check tries again every hour; until then the original is in Jotform" + readme, first ? "Open" : null, first ? function () { openApplicant(first.id); } : null);
+      return;
+    }
+    if (role !== "admin") return;
+    var dayAgo = Date.now() - 86400000, missed = 0;
+    runs.forEach(function (x) { if (new Date(x.ran_at).getTime() >= dayAgo) missed += (x.imported || []).length; });
+    if (missed) notice("In the last day the hourly Jotform check imported " + missed + (missed === 1 ? " application" : " applications") + " the webhook never delivered. They are in the list. If this keeps happening, check the webhook settings in Jotform" + readme);
   }
 
   // ---------- Reference data ----------

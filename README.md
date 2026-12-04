@@ -2008,6 +2008,76 @@ npx supabase functions deploy recruiting-users --no-verify-jwt --project-ref hib
 Then merge the pull request (that publishes `web/`). The two migrations run as two files on
 purpose: Postgres will not use an enum value in the transaction that added it.
 
+## What the Jotform check created
+
+The safety net behind the Jotform webhook (2026-12-04, branch `claude/applications-925caf`,
+migration `20261130000100_jotform_check.sql`, Edge Function `recruiting-jotform-check`). Until
+now a submission reached the tracker only if Jotform called the webhook and the call worked, and
+a resume reached it only if the copy after that call worked. When either failed, the only trace
+was a line in the function logs that nobody reads.
+
+- **What runs.** Every hour at minute 17, pg_cron calls `recruiting.request_jotform_check()`,
+  which asks the function (through pg_net, with the vault secrets the market check and the
+  retention job already use) to list the last seven days of submissions on every active form
+  from Jotform's API. It imports any submission the tracker does not have, with the same cleaning
+  as the webhook and the backfill, and copies any resume or portfolio that never arrived for an
+  application it already has. It skips Jotform's trash, applications deleted in the tracker
+  (`purged_submissions`), applications whose files the six-month retention removed, and anything
+  imported in the last 15 minutes (its files may still be on their way from the webhook). The
+  rules are in `supabase/functions/_shared/intake.mjs`, which the webhook now uses for its file
+  copy too; `npm run jotform-check:test` covers them.
+- **What it records.** One row per run in `recruiting.jotform_check_runs`: forms checked,
+  submissions seen, the applications it imported, files copied, what it could not do (a file
+  that would not download, a submission that would not import, a form Jotform would not list)
+  and Jotform's count of API calls left for the day. IDs and file names only, never answers.
+  Admins and HR read the rows; only the function writes them. Rows older than 60 days are
+  deleted by the function. A run uses one Jotform API call per form, plus one per file it copies.
+- **What staff see.** Once per sign-in, admins and HR get a notice at the top of the tracker
+  when the last run could not copy a file or import a submission (with the applicant's name and
+  an **Open** button), or when no run has succeeded for six hours. Admins also get a notice when
+  the check imported applications the webhook never delivered in the last day: that means the
+  webhook itself needs a look (step 14). Nothing shows while all is well.
+- **What it does not do.** It never looks further back than seven days (a longer look back can
+  be asked for by hand, up to 31 days, below), never re-imports a deleted application, and never
+  changes an application it already has: answers edited in Jotform later still need
+  `npm run backfill -- --refresh`.
+
+To turn it on, in this order (no new secret: `JOTFORM_API_KEY`, `MARKET_CHECK_SECRET` and the two
+vault secrets are already set for the webhook, the market check and the retention job):
+
+```sh
+npm run db:migrate
+```
+
+```sh
+npx supabase functions deploy recruiting-jotform-check --no-verify-jwt --project-ref hibjqcgitqtgmkurghlw
+```
+
+```sh
+npx supabase functions deploy recruiting-jotform-webhook --no-verify-jwt --project-ref hibjqcgitqtgmkurghlw
+```
+
+The webhook is redeployed because its file copy moved into the shared module; it behaves as
+before. To see a run without waiting for minute 17, open Dashboard → **SQL Editor** and run
+`select recruiting.request_jotform_check();`, wait half a minute, then run
+`select ran_at, ok, forms_checked, submissions_seen, imported, files_copied, problems, jotform_calls_left, error from recruiting.jotform_check_runs order by id desc limit 1;`.
+A first run that imports something means the webhook had missed it. To look back further once,
+for example after the webhook has been off for a while, call the function with `{"days": 31}`
+from a shell that has the market-check secret (the curl in step 15, with this function's name
+and that body). Then merge the pull request (that publishes `web/`).
+
+**Test it locally** with the Jotform stub (step 14): its `/form/<id>/submissions` lists the
+sample and a second submission, "Test Missed", that the webhook never received. Post the sample
+to the webhook as in step 14, then
+
+```sh
+curl -X POST http://127.0.0.1:54321/functions/v1/recruiting-jotform-check -H 'content-type: application/json' -H 'x-market-check-secret: local-market-secret' -d '{}'
+```
+
+Expect `"imported":1` the first time (Test Missed) and `"imported":0` after that; without the
+header 401. Delete Test Missed in the tracker and run it again: it stays deleted. Checked this
+way on 2026-12-04, along with the three notices.
+
 ## Manual steps in Supabase (do these in order)
 
 You need: a terminal with Node 22 or newer (the Supabase CLI runs through `npx`; the

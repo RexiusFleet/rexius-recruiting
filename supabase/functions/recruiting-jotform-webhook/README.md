@@ -11,6 +11,11 @@ redirect before transmitting the API key, and stops oversized/slow responses. If
 the legitimate download host, review and test that host before adding it to the allowlist; a
 rejected attachment is logged and can be retried after the configuration is updated.
 
+The hourly Jotform check (`../recruiting-jotform-check`, README "What the Jotform check
+created") is the safety net: it imports any submission this function never received and copies
+any file whose copy failed here. The file copy itself lives in `../_shared/intake.mjs`, shared
+by both functions.
+
 ## Request
 
 Jotform posts `multipart/form-data` with `formID`, `submissionID`, `rawRequest` (the answers as
