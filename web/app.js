@@ -1393,6 +1393,11 @@
       sel.value = keep;
     }
     showBulkReason();
+    var dl = $("appBulkTagList");
+    if (n && dl.dataset.sig !== String(apps.length) + ":" + tagCounts().length) {
+      dl.innerHTML = ""; tagCounts().slice(0, 50).forEach(function (t) { var o = el("option"); o.value = t.v; dl.appendChild(o); });
+      dl.dataset.sig = String(apps.length) + ":" + tagCounts().length;
+    }
   }
   // Reason with a bulk move (2026-12-04): when the chosen stage is an outcome stage (Not
   // selected, Withdrawn), the bar offers the same reason list as the drawer. The moved
@@ -1466,6 +1471,43 @@
     else if (got < want) notice(said.replace(/\.$/, "") + ". " + (want - got) + " were not changed; they may have been removed, or your access has changed.", "Reload", loadApps);
     else { picked = Object.create(null); render();
       notice(said); setTimeout(function () { if ($("noticeText").textContent === said) clearNotice(); }, 6000); }
+  }
+
+  // Bulk tags (2026-12-04): add one tag to, or remove one tag from, every selected application.
+  // A tag is matched without regard to case ("Job fair" and "job fair" are one tag; an added tag
+  // takes the spelling already in use), and commas are not allowed, since the drawer's Tags box is
+  // comma separated. Each application is its own update, after any save still running for it;
+  // applications that already have the tag (or do not, for Remove) are left alone. Admin and HR.
+  function cleanTag(v) { return squash(v).replace(/,/g, " ").replace(/\s+/g, " ").trim().slice(0, 40); }
+  async function bulkTag(add) {
+    var tag = cleanTag($("appBulkTag").value);
+    if (!tag) { notice("Type the tag to " + (add ? "add to" : "remove from") + " the selected applications."); $("appBulkTag").focus(); return; }
+    var low = tag.toLowerCase();
+    var known = tagCounts().map(function (t) { return t.v; }).filter(function (v) { return v.toLowerCase() === low; })[0];
+    if (known) tag = known;   // show and add the spelling already in use
+    var all = Object.keys(picked).filter(function (id) { return appById[id]; });
+    var todo = all.filter(function (id) { var has = (appById[id].tags || []).some(function (t) { return t.toLowerCase() === low; }); return add ? !has : has; });
+    var skip = all.length - todo.length;
+    if (!todo.length) { notice(add ? "The selected applications already have the tag \u201c" + tag + "\u201d." : "None of the selected applications has the tag \u201c" + tag + "\u201d."); return; }
+    if (!confirm((add ? "Add the tag \u201c" + tag + "\u201d to " : "Remove the tag \u201c" + tag + "\u201d from ") + todo.length + (todo.length === 1 ? " application?" : " applications?") +
+      (skip ? "\n" + skip + (add ? (skip === 1 ? " already has it." : " already have it.") : (skip === 1 ? " does not have it." : " do not have it.")) : ""))) return;
+    var btns = [$("appBulkTagAdd"), $("appBulkTagRemove")]; btns.forEach(function (b) { b.disabled = true; });
+    var done = 0, failed = 0, firstErr = null;
+    async function one(id) {
+      var a = appById[id]; if (!a) return;
+      await (writeChain[id] || Promise.resolve()).catch(function () {});
+      var cur = a.tags || [];
+      var next = add ? cur.concat([tag]) : cur.filter(function (t) { return t.toLowerCase() !== low; });
+      var r = await sb.from("application_status").update({ tags: next, updated_by: session.user.id }).eq("application_id", id).select("tags, updated_at");
+      if (r.error || !r.data || !r.data.length) { failed++; if (!firstErr) firstErr = r.error || { message: "nothing was saved; the application may have been removed" }; return; }
+      a.tags = r.data[0].tags || []; a.statusAt = r.data[0].updated_at; done++; delete picked[id];
+    }
+    for (var i = 0; i < todo.length; i += 10) await Promise.all(todo.slice(i, i + 10).map(one));
+    btns.forEach(function (b) { b.disabled = false; });
+    buildFilterOptions(); render(); if (selectedId && appById[selectedId]) renderDrawer();
+    var said = (add ? "Added the tag \u201c" + tag + "\u201d to " : "Removed the tag \u201c" + tag + "\u201d from ") + done + (done === 1 ? " application." : " applications.");
+    if (failed) notice(said + " " + failed + " could not be changed: " + errText(firstErr), "Reload", loadApps);
+    else { picked = Object.create(null); $("appBulkTag").value = ""; render(); notice(said); setTimeout(function () { if ($("noticeText").textContent === said) clearNotice(); }, 6000); }
   }
 
   // ---------- Drawer ----------
@@ -2570,6 +2612,9 @@
   $("appBulkClear").addEventListener("click", function () { pickAllShown(false); });
   $("appBulkApply").addEventListener("click", bulkMove);
   $("appBulkStage").addEventListener("change", showBulkReason);
+  $("appBulkTagAdd").addEventListener("click", function () { bulkTag(true); });
+  $("appBulkTagRemove").addEventListener("click", function () { bulkTag(false); });
+  $("appBulkTag").addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); bulkTag(true); } });
   $("toggleFilters").addEventListener("click", function () { $("filters").classList.toggle("open"); });
   // Header "More" menu. Only narrow screens show the toggle (styles.css); wide screens show the items as plain buttons.
   var moreMenu = $("moreMenu"), menuBtn = $("menuBtn");

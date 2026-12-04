@@ -293,6 +293,8 @@ th.num, td.num { text-align: right; white-space: nowrap; }
 .bulkbar #posBulkCount, .bulkbar #appBulkCount { font-weight: 600; margin-right: 4px; }
 #appBulk { margin: 10px 24px 12px; }
 .bulkbar select { padding: var(--field-pad-sm); border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--paper); color: var(--ink); }
+.bulkbar input[type=text] { width: 150px; padding: var(--field-pad-sm); border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--paper); color: var(--ink); }
+.bulk-sep { width: 1px; align-self: stretch; background: var(--line-strong); margin: 0 4px; }
 th.col-sel, td.col-sel { width: 30px; padding-right: 0; cursor: default; }
 th.col-sel input, td.col-sel input { margin: 0; width: 16px; height: 16px; vertical-align: middle; cursor: pointer; }
 tbody tr.picked { background: var(--accent-soft); }
