@@ -2087,6 +2087,12 @@ before merging.
   typed, with counts; "(blank)" is the applications not sent to anyone. Because the name is free
   text, "Mike" and "Mike R." show as two entries. The section is hidden until something has been
   sent. Managers and advertisers see it too, since the curated view carries the name.
+- **Sent to suggestions** (added the same day, branch `claude/applications-sent-to-suggestions`).
+  The drawer's Sent to box offers the names already used, most used first. A name typed with
+  different capitals or extra spaces ("bend  maintenance MANAGER") is saved as the spelling
+  already in use, and a different name that starts like one in use ("Bend crew") shows
+  "Already used: Bend maintenance manager" under the box, so a second spelling is a choice
+  rather than an accident. A new name is still saved as typed.
 - **Tags filter** (admin and HR, who are the only ones who see tags). An application matches if
   it has any of the ticked tags.
 - **Bulk stage change** (admin and HR). Tick applications in the list (or the box in the header
