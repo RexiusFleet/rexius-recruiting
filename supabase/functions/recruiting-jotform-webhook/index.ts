@@ -31,8 +31,9 @@
 //      and matches the position; this function never writes those tables;
 //   6. responds, then copies resumes/portfolios into the private bucket `recruiting-files`
 //      in the background (EdgeRuntime.waitUntil) and records them in application_files, so
-//      Jotform's 5-second webhook timeout is not spent on downloads. A file that fails to copy
-//      is logged; `npm run backfill -- --refresh` re-copies it later.
+//      Jotform's 5-second webhook timeout is not spent on downloads (../_shared/intake.mjs). A
+//      file that fails to copy is logged, and the hourly check (recruiting-jotform-check)
+//      copies it on its next run; it also imports any submission this webhook never received.
 //
 // Environment (Edge Function secrets, never in code or config):
 //   JOTFORM_WEBHOOK_SECRET   required; the value Jotform sends as ?secret=
@@ -47,11 +48,10 @@
 
 import { createClient } from "npm:@supabase/supabase-js@2.118.0";
 import { buildApplication, JOTFORM_CLOCK } from "../_shared/clean.mjs";
-import { downloadJotformUpload } from "../_shared/download.mjs";
+import { copySubmissionFiles } from "../_shared/intake.mjs";
 
 declare const EdgeRuntime: { waitUntil(p: Promise<unknown>): void } | undefined;
 
-const BUCKET = "recruiting-files";
 const FUNCTION = "recruiting-jotform-webhook";
 
 type Json = Record<string, unknown>;
@@ -135,17 +135,6 @@ async function jotformSubmission(base: string, apiKey: string, submissionId: str
   if (!res.ok || code !== 200) throw new Error(`Jotform HTTP ${res.status} responseCode ${code}: ${String(body.message ?? "").slice(0, 200)}`);
   if (!body.content || typeof body.content !== "object") throw new Error("Jotform response has no content");
   return body.content as Json;
-}
-
-function guessContentType(name: string): string {
-  const ext = (name.split(".").pop() || "").toLowerCase();
-  return ({
-    pdf: "application/pdf", doc: "application/msword",
-    docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-    rtf: "application/rtf", txt: "text/plain", odt: "application/vnd.oasis.opendocument.text",
-    png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", heic: "image/heic", gif: "image/gif", webp: "image/webp",
-    pages: "application/vnd.apple.pages", zip: "application/zip",
-  } as Record<string, string>)[ext] ?? "application/octet-stream";
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -262,7 +251,12 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
     // 6. Files, after the response has gone back to Jotform.
     if (files.length) {
-      const copy = copyFiles(supabase, apiKey, formId, submissionId, applicationId, files as FileToCopy[], log, warn);
+      const copy = copySubmissionFiles(supabase, apiKey, { jotformFormId: formId, submissionId, applicationId, files: files as FileToCopy[] })
+        .then(({ copied, failed }) => {
+          for (const f of failed) warn(`${tag}: file ${f.name}: ${f.reason}`);
+          log(`${tag}: ${copied} of ${files.length} file(s) copied${failed.length ? "; the hourly Jotform check retries the rest" : ""}`);
+        })
+        .catch((err) => warn(`${tag}: file copy: ${(err as Error).message}`));
       if (typeof EdgeRuntime !== "undefined" && EdgeRuntime?.waitUntil) EdgeRuntime.waitUntil(copy);
       else await copy;
     }
@@ -272,30 +266,3 @@ Deno.serve(async (req: Request): Promise<Response> => {
     return json(500, { error: "import failed; see function logs" });
   }
 });
-
-async function copyFiles(
-  supabase: ReturnType<typeof createClient>, apiKey: string, formId: string, submissionId: string,
-  applicationId: string, files: FileToCopy[], log: (m: string) => void, warn: (m: string) => void,
-): Promise<void> {
-  const db = supabase.schema("recruiting");
-  let copied = 0;
-  for (const f of files) {
-    const storagePath = `applications/${formId}/${submissionId}/${f.storage_name}`;
-    try {
-      const dl = await downloadJotformUpload(f.url, apiKey);
-      if (!dl.ok) { warn(`form ${formId} submission ${submissionId}: file ${f.storage_name}: ${dl.reason}`); continue; }
-      const contentType = dl.contentType && dl.contentType !== "application/octet-stream" ? dl.contentType : guessContentType(f.original_name);
-      const up = await supabase.storage.from(BUCKET).upload(storagePath, dl.bytes, { contentType, upsert: true });
-      if (up.error) { warn(`form ${formId} submission ${submissionId}: file ${f.storage_name}: upload: ${up.error.message}`); continue; }
-      const meta = await db.from("application_files").upsert({
-        application_id: applicationId, storage_path: storagePath, original_name: f.original_name,
-        kind: f.kind, content_type: contentType, size_bytes: dl.bytes.length, jotform_url: f.url,
-      }, { onConflict: "storage_path" });
-      if (meta.error) { warn(`form ${formId} submission ${submissionId}: file ${f.storage_name}: application_files: ${meta.error.message}`); continue; }
-      copied++;
-    } catch (err) {
-      warn(`form ${formId} submission ${submissionId}: file ${f.storage_name}: ${(err as Error).message}`);
-    }
-  }
-  log(`form ${formId} submission ${submissionId}: ${copied} of ${files.length} file(s) copied to ${BUCKET}`);
-}

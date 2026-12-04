@@ -10,6 +10,10 @@
 // Routes (any APIKEY is accepted, the way a dummy key would be):
 //   GET /submission/<id>     -> { responseCode: 200, content: { id, form_id, created_at, status, answers } }
 //                               <id> 6990000000000000001 is the sample; anything else is 404
+//   GET /form/<id>/submissions -> for the English form, the sample plus a second invented
+//                               submission (6990000000000000002, "Test Missed"), both dated
+//                               an hour ago in US Eastern time, newest first; other forms list
+//                               none. For the hourly Jotform check (recruiting-jotform-check).
 //   GET /uploads/resume.pdf  -> a one-page PDF
 //   GET /form/<id>/questions -> the form's questions from reference/jotform-forms.json in the
 //                               API's shape (options as "A|B|C"), for recruiting-form-dropdowns.
@@ -27,6 +31,14 @@ const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const port = Number(process.env.PORT || 8787);
 export const FORM_ID = "260115636145148";
 export const SUBMISSION_ID = "6990000000000000001";
+export const MISSED_ID = "6990000000000000002";
+
+/** An hour ago as Jotform's API writes created_at: US Eastern wall-clock "YYYY-MM-DD HH:MM:SS". */
+function easternHourAgo(minutes = 60) {
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" })
+    .formatToParts(new Date(Date.now() - minutes * 60_000)).map((x) => [x.type, x.value]));
+  return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}:${p.second}`;
+}
 
 const shape = JSON.parse(readFileSync(join(repoRoot, "reference", "submission-shape.json"), "utf8"));
 const allForms = JSON.parse(readFileSync(join(repoRoot, "reference", "jotform-forms.json"), "utf8"));
@@ -95,6 +107,15 @@ const server = createServer((req, res) => {
   }
   if (path.startsWith("/submission/")) {
     return send(404, JSON.stringify({ responseCode: 404, message: "Submission not found" }));
+  }
+  const formSubs = path.match(/^\/form\/(\d+)\/submissions$/);
+  if (formSubs) {
+    const content = formSubs[1] !== FORM_ID ? [] : [
+      { id: MISSED_ID, form_id: FORM_ID, created_at: easternHourAgo(50), status: "ACTIVE",
+        answers: { ...sampleAnswers(base), 9: { name: "fullName", type: "control_fullname", answer: { first: "Test", middle: "", last: "Missed" } }, 22: { name: "email", type: "control_email", answer: "test.missed@example.com" } } },
+      { id: SUBMISSION_ID, form_id: FORM_ID, created_at: easternHourAgo(60), status: "ACTIVE", answers: sampleAnswers(base) },
+    ];
+    return send(200, JSON.stringify({ responseCode: 200, message: "success", content, resultSet: { offset: 0, limit: 100, count: content.length }, "limit-left": 9990 }));
   }
   const formQuestions = path.match(/^\/form\/(\d+)\/questions$/);
   if (formQuestions) {

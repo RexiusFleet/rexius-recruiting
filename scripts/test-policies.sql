@@ -1693,3 +1693,31 @@ select pg_temp.check('hr: no channel_spend rows and both cost views empty',
   (select count(*) from recruiting.channel_spend) + (select count(*) from recruiting.report_spend_by_channel_month)
   + (select count(*) from recruiting.report_cost_by_channel) = 0);
 rollback;
+
+-- ----- Hourly Jotform check (20261130000100) --------------------------------------------------
+-- jotform_check_runs: admins and HR read the runs; managers, password-only sessions and anon
+-- read nothing; nobody writes them from the browser; the job trigger is not callable by app users.
+begin;
+insert into recruiting.jotform_check_runs (ok, finished_at, problems)
+values (true, now(), '[{"kind": "file", "form": "260115636145148", "submission_id": "6000000000000000001", "name": "resume.pdf", "reason": "download HTTP 404"}]');
+
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+select pg_temp.check('jotform check: admin reads runs', (select count(*) from recruiting.jotform_check_runs) = 1);
+reset role;
+select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
+select pg_temp.check('jotform check: hr reads runs', (select count(*) from recruiting.jotform_check_runs) = 1);
+reset role;
+select pg_temp.as_user('33333333-3333-3333-3333-333333333333');
+select pg_temp.check('jotform check: manager reads no runs', (select count(*) from recruiting.jotform_check_runs) = 0);
+reset role;
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111', 'aal1');
+select pg_temp.check('jotform check: a password-only session reads no runs', (select count(*) from recruiting.jotform_check_runs) = 0);
+reset role;
+select pg_temp.check('jotform check: anon has no privilege; app users cannot write runs',
+  not has_table_privilege('anon', 'recruiting.jotform_check_runs', 'select')
+  and not has_table_privilege('authenticated', 'recruiting.jotform_check_runs', 'insert') and not has_table_privilege('authenticated', 'recruiting.jotform_check_runs', 'update')
+  and not has_table_privilege('authenticated', 'recruiting.jotform_check_runs', 'delete'));
+select pg_temp.check('jotform check: the job trigger function is not callable by app users',
+  not has_function_privilege('authenticated', 'recruiting.request_jotform_check()', 'execute') and not has_function_privilege('anon', 'recruiting.request_jotform_check()', 'execute'));
+select pg_temp.check('jotform check: the hourly job is scheduled', exists (select 1 from cron.job where jobname = 'recruiting-jotform-check' and schedule = '17 * * * *'));
+rollback;
