@@ -104,11 +104,15 @@ values
 -- history rows.
 update recruiting.application_status set stage_id = 2, assigned_to = null
   where application_id = (select id from recruiting.applications where jotform_submission_id = '6000000000000000001');
-update recruiting.application_status set stage_id = 3, assigned_to = 'Bend maintenance manager',
-  notes = 'Strong fit; sent résumé to Bend.'
+update recruiting.application_status set stage_id = 3, assigned_to = 'Bend maintenance manager'
   where application_id = (select id from recruiting.applications where jotform_submission_id = '6000000000000000002');
 update recruiting.application_status set stage_id = 4
   where application_id = (select id from recruiting.applications where jotform_submission_id = '6000000000000000002');
+
+-- Notes are a log since 2026-12-04 (migration 20261201000100); this one has no author, like
+-- text carried over from the old notes box.
+insert into recruiting.application_notes (application_id, body, carried_over)
+select id, 'Strong fit; sent résumé to Bend.', true from recruiting.applications where jotform_submission_id = '6000000000000000002';
 
 insert into recruiting.referrals (application_id, referrer_name)
 select id, referred_by from recruiting.applications where referred_by is not null;

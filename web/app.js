@@ -74,7 +74,7 @@
   var picked = Object.create(null);  // application ids ticked for a bulk stage change (staff)
   var lastLoaded = null;
   var loading = false;
-  var notesTimer = null;
+  var noteDrafts = {};   // application id -> text typed in the note box and not added yet
   var writeChain = {};
 
   var $ = function (id) { return document.getElementById(id); };
@@ -503,9 +503,21 @@
   }
 
   // ---------- Applications ----------
+  // Notes are a log since 2026-12-04 (migration 20261201000100): one row per note, author and time
+  // stamped by the database; the writer may correct or delete their own for 24 hours.
+  var NOTE_COLUMNS = "id, body, created_by, author_name, created_at, edited_at, carried_over";
+  var NOTE_EDIT_MS = 24 * 3600 * 1000;
+  function noteFrom(n) { return { id: n.id, body: n.body, createdBy: n.created_by, authorName: n.author_name || "", at: new Date(n.created_at), editedAt: n.edited_at ? new Date(n.edited_at) : null, carriedOver: !!n.carried_over }; }
+  function sortNotes(list) { return list.sort(function (x, y) { return y.at - x.at || y.id - x.id; }); }
+  function notesText(a) {
+    // Oldest first for reading top to bottom in a spreadsheet cell.
+    return (a.noteLog || []).slice().reverse().map(function (n) { return ymd(n.at) + " " + noteAuthor(n) + ": " + n.body; }).join("\n");
+  }
+  function noteAuthor(n) { return n.carriedOver ? "Earlier notes" : (n.authorName || profileNames[n.createdBy] || "a removed user"); }
   var LEAD_COLUMNS = "is_lead, lead_reason, lead_revisit_on, lead_keep_until, lead_flagged_by, lead_flagged_at";
   var STAFF_COLUMNS = "id, jotform_submission_id, form_id, submitted_at, imported_at, name, email, email_norm, phone, phone_norm, contact_purged_at, files_purged_at, city, state, location, position_text, position_id, source, source_detail, referred_by, available_start, has_resume, language, jotform_url, origin, entered_by, entered_at, " +
-    "application_status(stage_id, assigned_to, notes, tags, stage_since, updated_at, " + LEAD_COLUMNS + "), application_files(id, storage_path, original_name, kind), status_history(to_stage_id)";
+    "application_status(stage_id, assigned_to, tags, stage_since, updated_at, " + LEAD_COLUMNS + "), application_files(id, storage_path, original_name, kind), status_history(to_stage_id), " +
+    "application_notes(" + NOTE_COLUMNS + ")";
 
   // Good lead (migration 20261113000100): a flag beside the stage, with a reason, an optional
   // revisit date and the day the flag stops holding the contact details and files.
@@ -545,7 +557,7 @@
       hasResume: !!row.has_resume || files.length > 0, language: row.language, formId: row.form_id, form: manual ? "Manual" : (f ? f.short : ""), formLabel: manual ? "Manual entry" : (f ? f.label : ""),
       origin: row.origin || "jotform", enteredBy: row.entered_by || null, enteredAt: row.entered_at ? new Date(row.entered_at) : null,
       jotformUrl: row.jotform_url || "", submissionId: row.jotform_submission_id,
-      stageId: st.stage_id, assignedTo: st.assigned_to || "", notes: st.notes || "", notesSaved: st.notes || "", statusAt: st.updated_at || null, tags: st.tags || [], stageSince: st.stage_since ? new Date(st.stage_since) : null,
+      stageId: st.stage_id, assignedTo: st.assigned_to || "", noteLog: sortNotes((row.application_notes || []).map(noteFrom)), statusAt: st.updated_at || null, tags: st.tags || [], stageSince: st.stage_since ? new Date(st.stage_since) : null,
       lead: leadFrom(st),
       furthestSort: furthest,
       files: files
@@ -578,7 +590,7 @@
   }
   function finish(a) {
     a.nameKey = a.name.toLowerCase();
-    a.search = [a.name, a.email, a.phone, digits(a.phone), a.positionText, a.positionTitle, a.location, a.source, a.referredBy, a.assignedTo].join(" ").toLowerCase();
+    a.search = [a.name, a.email, a.phone, digits(a.phone), a.positionText, a.positionTitle, a.location, a.source, a.referredBy, a.assignedTo].concat((a.noteLog || []).map(function (n) { return n.body; })).join(" ").toLowerCase();
     return a;
   }
 
@@ -630,7 +642,7 @@
   // head-only count requests a minute per open tab; no new connection type (the page's
   // Content-Security-Policy allows the Supabase https address only).
   var FRESH_EVERY_MS = 60000;
-  var fresh = { base: null, statusBase: null, enteredBase: null, newCount: 0, changedCount: 0, busy: false, last: 0 };
+  var fresh = { base: null, statusBase: null, noteBase: null, enteredBase: null, newCount: 0, changedCount: 0, noteCount: 0, busy: false, last: 0 };
   var baseTitle = document.title;
   function maxOf(values) { var m = null; values.forEach(function (v) { if (v && (!m || v > m)) m = v; }); return m; }
   function setFreshBase(rows) {
@@ -638,11 +650,12 @@
     if (staff) {
       fresh.base = maxOf(rows.map(function (r) { return r.imported_at; }));
       fresh.statusBase = maxOf(rows.map(function (r) { var st = one(r.application_status); return st && st.updated_at; }));
+      fresh.noteBase = maxOf([].concat.apply([], rows.map(function (r) { return (r.application_notes || []).map(function (n) { return n.created_at; }); }))) || fresh.statusBase;
     } else {
       fresh.base = maxOf(rows.map(function (r) { return r.submitted_at; }));
       fresh.enteredBase = maxOf(rows.map(function (r) { return r.entered_at; }));
     }
-    fresh.newCount = 0; fresh.changedCount = 0;
+    fresh.newCount = 0; fresh.changedCount = 0; fresh.noteCount = 0;
     showFresh();
   }
   async function checkFresh(force) {
@@ -663,11 +676,16 @@
       var r = await q;
       if (!r.error && r.count != null) fresh.newCount = fresh.base ? r.count : Math.max(0, r.count - apps.length);
       if (staff && fresh.statusBase) {
-        // Changes by someone else: stage, notes, tags, Sent to, good lead. The insert trigger's
+        // Changes by someone else: stage, tags, Sent to, good lead (notes are counted below). The insert trigger's
         // first status row has no updated_by, so a new application is not counted twice.
         var c = await sb.from("application_status").select("application_id", { count: "exact", head: true })
           .gt("updated_at", fresh.statusBase).neq("updated_by", session.user.id);
         if (!c.error && c.count != null) fresh.changedCount = c.count;
+      }
+      if (staff && fresh.noteBase) {
+        var n = await sb.from("application_notes").select("id", { count: "exact", head: true })
+          .gt("created_at", fresh.noteBase).neq("created_by", session.user.id);
+        if (!n.error && n.count != null) fresh.noteCount = n.count;
       }
     } catch (e) { /* offline or signed out: try again next minute */ }
     fresh.busy = false;
@@ -679,6 +697,7 @@
     var parts = [];
     if (fresh.newCount) parts.push(fresh.newCount + (fresh.newCount === 1 ? " new application" : " new applications"));
     if (fresh.changedCount) parts.push(fresh.changedCount + " changed by someone else");
+    if (fresh.noteCount) parts.push(fresh.noteCount + (fresh.noteCount === 1 ? " new note" : " new notes") + " by someone else");
     box.hidden = !parts.length;
     document.title = fresh.newCount ? "(" + fresh.newCount + ") " + baseTitle : baseTitle;
     if (!parts.length) return;
@@ -729,41 +748,10 @@
   function saveStatusFields(id, patch) {
     var a = appById[id]; if (!a) return;
     if (patch.assigned_to !== undefined) a.assignedTo = patch.assigned_to || "";
-    if (patch.notes !== undefined) a.notes = patch.notes || "";
     if (patch.tags !== undefined) a.tags = patch.tags;
     patch.updated_by = session.user.id;
-    if (patch.notes !== undefined) { queue(id, function () { return saveNotes(a, patch); }); return; }
     queue(id, function () { return sb.from("application_status").update(patch).eq("application_id", id).select(STATUS_BACK); });
   }
-  // Notes are one text field that the whole of HR writes in, and the list is only as fresh as
-  // the last Refresh. A save goes through only if nobody has changed the row since this page
-  // read it. If someone has but the notes are still what this page started from (they moved the
-  // stage, say), it tries once more against the new row; if the notes themselves changed, it
-  // stops and says so instead of replacing the other person's text.
-  var NOTES_CONFLICT = "Someone else changed these notes while you were writing, so yours were not saved. Copy your text, press Reload to see theirs, then add yours.";
-  async function saveNotes(a, patch) {
-    // After a conflict nothing more is saved from this copy of the application: the next
-    // keystroke or leaving the box must not push the old text over the other person's. Reload
-    // builds a fresh copy.
-    if (a.notesConflict) return { conflict: NOTES_CONFLICT };
-    for (var attempt = 0; attempt < 2; attempt++) {
-      var q = sb.from("application_status").update(patch).eq("application_id", a.id);
-      if (a.statusAt) q = q.eq("updated_at", a.statusAt);
-      var res = await q.select(STATUS_BACK);
-      if (res.error) return res;
-      if (res.data && res.data.length) { a.notesSaved = patch.notes || ""; return res; }
-      var now = await sb.from("application_status").select("notes, updated_at").eq("application_id", a.id).maybeSingle();
-      if (now.error) return now;
-      if (!now.data) return res;   // gone: queue reports it
-      a.statusAt = now.data.updated_at;
-      if ((now.data.notes || "") !== a.notesSaved) {
-        a.notesConflict = true;   // the box keeps what was typed; none of it is saved
-        return { conflict: NOTES_CONFLICT };
-      }
-    }
-    return { conflict: "This application keeps changing, so your notes were not saved. Press Reload and try again." };
-  }
-
   // Set, change or remove the good-lead flag. The database stamps who and when, defaults and
   // caps the keep-until date and blanks everything when the flag goes off, so the row is read
   // back rather than guessed.
@@ -1253,10 +1241,7 @@
       l2.appendChild(inp); l2.appendChild(dl); l2.appendChild(near); rv.appendChild(l2);
       var l4 = el("label", null, "Tags (comma separated)"); var tg = el("input"); tg.type = "text"; tg.value = a.tags.join(", "); tg.placeholder = "spring, bilingual, CDL";
       tg.addEventListener("change", function () { var tags = tg.value.split(",").map(function (s) { return s.trim(); }).filter(Boolean); saveStatusFields(a.id, { tags: tags }); }); l4.appendChild(tg); rv.appendChild(l4);
-      var l3 = el("label", null, "Notes (HR and admin only)"); var ta = el("textarea"); ta.value = a.notes; ta.placeholder = "Interview impressions, follow-ups, anything worth remembering";
-      ta.addEventListener("input", function () { clearTimeout(notesTimer); notesTimer = setTimeout(function () { if (a.notes !== ta.value) saveStatusFields(a.id, { notes: ta.value }); }, 900); });
-      ta.addEventListener("blur", function () { clearTimeout(notesTimer); if (a.notes !== ta.value) saveStatusFields(a.id, { notes: ta.value }); });
-      l3.appendChild(ta); rv.appendChild(l3);
+      rv.appendChild(notesBlock(a));
       var sv = el("div", "saving"); sv.id = "savingNote"; rv.appendChild(sv);
       var hist = el("ul", "history"); hist.id = "historyList"; hist.appendChild(el("li", null, "Loading history…")); rv.appendChild(hist);
     } else {
@@ -1634,6 +1619,86 @@
     });
   }
   var KIND_LABEL = { email: "Email", call: "Call", text: "Text", in_person: "In person" };
+  // Notes (admin and HR, a log since 2026-12-04): a box to add one, then the notes, newest first.
+  // A note the user wrote in the last 24 hours has Edit and Delete; the database holds the same
+  // rule, so a page left open longer gets a plain refusal. Text typed and not added is kept per
+  // application while the page is open, so closing the drawer or moving on loses nothing.
+  var NOTE_REFUSED = "Only the person who wrote a note can change or delete it, and only for 24 hours after writing it.";
+  function canChangeNote(n) { return session && n.createdBy === session.user.id && !n.carriedOver && Date.now() - n.at.getTime() < NOTE_EDIT_MS; }
+  function notesBlock(a) {
+    var wrap = el("div", "notes");
+    var lab = el("label", null, "Notes (HR and admin only)");
+    var ta = el("textarea"); ta.maxLength = 4000; ta.placeholder = "Interview impressions, follow-ups, anything worth remembering";
+    ta.value = noteDrafts[a.id] || "";
+    lab.appendChild(ta); wrap.appendChild(lab);
+    var acts = el("div", "note-acts");
+    var add = el("button", "btn small primary", "Add note"); add.type = "button";
+    var hint = el("span", "hint", "");
+    acts.appendChild(add); acts.appendChild(hint); wrap.appendChild(acts);
+    var ul = el("ul", "log notes-log"); wrap.appendChild(ul);
+    function showHint() {
+      add.disabled = !ta.value.trim();
+      hint.textContent = ta.value.trim() ? "Not added yet. Ctrl+Enter or Add note saves it." : "";
+    }
+    ta.addEventListener("input", function () { if (ta.value) noteDrafts[a.id] = ta.value; else delete noteDrafts[a.id]; showHint(); });
+    ta.addEventListener("keydown", function (e) { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); save(); } });
+    add.addEventListener("click", save);
+    async function save() {
+      var body = ta.value.trim(); if (!body || add.disabled) return;
+      add.disabled = true; hint.textContent = "Saving…";
+      var res = await sb.from("application_notes").insert({ application_id: a.id, body: body }).select(NOTE_COLUMNS).single();
+      if (res.error) { showHint(); notice("Could not add the note: " + errText(res.error)); return; }
+      delete noteDrafts[a.id];
+      a.noteLog = sortNotes((a.noteLog || []).concat([noteFrom(res.data)])); finish(a);
+      if (selectedId === a.id && wrap.isConnected) { ta.value = ""; showHint(); draw(); }
+    }
+    function draw() {
+      ul.innerHTML = "";
+      if (!a.noteLog || !a.noteLog.length) { ul.appendChild(el("li", "hint", "No notes yet.")); return; }
+      a.noteLog.forEach(function (n) {
+        var li = el("li");
+        var when = n.carriedOver ? "Earlier notes, last saved " + fmtDateTime(n.at) : fmtDateTime(n.at) + " · " + noteAuthor(n) + (n.editedAt ? " · edited" : "");
+        var head = el("div", "when", when);
+        var text = el("div", "note-body", n.body);
+        li.appendChild(head); li.appendChild(text);
+        if (canChangeNote(n)) {
+          var ed = el("button", "link", "Edit"), del = el("button", "link", "Delete"); ed.type = del.type = "button";
+          head.appendChild(document.createTextNode(" · ")); head.appendChild(ed);
+          head.appendChild(document.createTextNode(" · ")); head.appendChild(del);
+          ed.addEventListener("click", function () { editNote(li, text, n); });
+          del.addEventListener("click", async function () {
+            if (!confirm("Delete this note? It cannot be brought back.")) return;
+            var r = await sb.from("application_notes").delete().eq("id", n.id).select("id");
+            if (r.error) { notice("Could not delete the note: " + errText(r.error)); return; }
+            if (!r.data || !r.data.length) { notice("The note was not deleted. " + NOTE_REFUSED); return; }
+            a.noteLog = a.noteLog.filter(function (x) { return x.id !== n.id; }); finish(a); draw();
+          });
+        }
+        ul.appendChild(li);
+      });
+    }
+    function editNote(li, text, n) {
+      var box = el("textarea"); box.maxLength = 4000; box.value = n.body;
+      var row = el("div", "note-acts");
+      var ok = el("button", "btn small primary", "Save"), no = el("button", "btn small", "Cancel"); ok.type = no.type = "button";
+      row.appendChild(no); row.appendChild(ok);
+      text.replaceWith(box); li.appendChild(row); box.focus();
+      no.addEventListener("click", draw);
+      ok.addEventListener("click", async function () {
+        var body = box.value.trim(); if (!body) return;
+        if (body === n.body) { draw(); return; }
+        ok.disabled = true;
+        var r = await sb.from("application_notes").update({ body: body }).eq("id", n.id).select(NOTE_COLUMNS);
+        ok.disabled = false;
+        if (r.error) { notice("Could not save the note: " + errText(r.error)); return; }
+        if (!r.data || !r.data.length) { notice("The note was not changed. " + NOTE_REFUSED); draw(); return; }
+        var fresh1 = noteFrom(r.data[0]);
+        a.noteLog = sortNotes(a.noteLog.map(function (x) { return x.id === n.id ? fresh1 : x; })); finish(a); draw();
+      });
+    }
+    showHint(); draw();
+    return wrap;
+  }
   function renderContacts(rows, error) {
     var ul = $("contactList"); if (!ul) return; ul.innerHTML = "";
     if (error) { ul.appendChild(el("li", "hint", "Could not load the contact log: " + errText(error))); return; }
@@ -1873,7 +1938,7 @@
     rows.forEach(function (a) {
       var cells = [a.name, a.email, a.phone, a.city, a.state, a.dateKey, a.form, a.origin, a.enteredBy ? (profileNames[a.enteredBy] || "removed user") : "", a.location, a.positionText, a.positionTitle, a.source + (a.sourceDetail ? " (" + a.sourceDetail + ")" : ""), a.referredBy, a.availableStart,
         stageName(a.stageId), a.stageSince ? ymd(a.stageSince) : "", a.assignedTo, a.files.some(function (f) { return f.kind === "resume"; }) ? "yes" : "no", a.files.map(fileLabel).join("; "), a.lead ? "yes" : ""];
-      if (staff) cells = cells.concat([a.tags.join("; "), a.notes, a.jotformUrl, a.lead ? a.lead.reason : "", a.lead ? a.lead.revisitOn : "", a.lead ? a.lead.keepUntil : ""]);
+      if (staff) cells = cells.concat([a.tags.join("; "), notesText(a), a.jotformUrl, a.lead ? a.lead.reason : "", a.lead ? a.lead.revisitOn : "", a.lead ? a.lead.keepUntil : ""]);
       lines.push(cells.map(csvCell).join(","));
     });
     var blob = new Blob(["﻿" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" });

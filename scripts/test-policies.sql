@@ -33,7 +33,7 @@ begin;
 select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
 select pg_temp.check('admin: role is admin', recruiting.current_role() = 'admin');
 select pg_temp.check('admin: reads all applications', (select count(*) from recruiting.applications) = 5);
-select pg_temp.check('admin: reads notes', (select count(*) from recruiting.application_status where notes is not null) = 1);
+select pg_temp.check('admin: reads notes', (select count(*) from recruiting.application_notes) = 1);
 select pg_temp.check('admin: reads channel_spend', (select count(*) from recruiting.channel_spend) = 1);
 select pg_temp.check('admin: reads status_history', (select count(*) from recruiting.status_history) >= 8);
 insert into recruiting.profiles (user_id, role, name) values ('44444444-4444-4444-4444-444444444444', 'manager', 'Promoted Nobody');
@@ -1103,7 +1103,7 @@ exception when check_violation then
   raise notice 'expected: %', sqlerrm;
 end $$;
 rollback to sp;
-update recruiting.application_status set lead_keep_until = current_date + 30, notes = 'Call in March.' where application_id = pg_temp.app(1);
+update recruiting.application_status set lead_keep_until = current_date + 30, tags = '{march}' where application_id = pg_temp.app(1);
 select pg_temp.check('leads: keep-until can be shortened, and the stamp survives other edits',
   (select lead_keep_until = current_date + 30 and lead_flagged_by = '22222222-2222-2222-2222-222222222222' from recruiting.application_status where application_id = pg_temp.app(1)));
 select pg_temp.check('leads: helper functions are not callable by app users',
@@ -1455,9 +1455,9 @@ select set_config('request.jwt.claims', '', true);
 update recruiting.applications set submitted_at = submitted_at - interval '30 days'
   where id = (select application_id from recruiting.application_status where is_lead);
 select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
-update recruiting.application_status set notes = 'Edited after the time moved.' where is_lead;
+update recruiting.application_status set assigned_to = 'Edited after the time moved.' where is_lead;
 select pg_temp.check('leads: an edit goes through after the application time moved earlier, and keep-until follows the cap',
-  (select st.notes = 'Edited after the time moved.'
+  (select st.assigned_to = 'Edited after the time moved.'
       and st.lead_keep_until = ((a.submitted_at at time zone 'America/Los_Angeles')::date + interval '12 months')::date
    from recruiting.application_status st join recruiting.applications a on a.id = st.application_id where st.is_lead));
 savepoint sp;
@@ -1720,4 +1720,74 @@ select pg_temp.check('jotform check: anon has no privilege; app users cannot wri
 select pg_temp.check('jotform check: the job trigger function is not callable by app users',
   not has_function_privilege('authenticated', 'recruiting.request_jotform_check()', 'execute') and not has_function_privilege('anon', 'recruiting.request_jotform_check()', 'execute'));
 select pg_temp.check('jotform check: the hourly job is scheduled', exists (select 1 from cron.job where jobname = 'recruiting-jotform-check' and schedule = '17 * * * *'));
+rollback;
+
+-- ----- Notes as a log (20261201000100) ------------------------------------------------------
+-- application_notes: admin and HR read and add notes; the author and time come from the session;
+-- only the writer corrects or deletes a note, and only for 24 hours; only the text can change;
+-- advertisers, managers, password-only sessions and anon read nothing; the old box stays empty.
+begin;
+select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
+insert into recruiting.application_notes (application_id, body, created_by, author_name, created_at, carried_over)
+values (pg_temp.app(1), 'Called back, prefers mornings.', '11111111-1111-1111-1111-111111111111', 'Someone Else', now() - interval '3 days', true);
+select pg_temp.check('notes: hr adds a note stamped with their own name and now',
+  (select created_by = '22222222-2222-2222-2222-222222222222' and author_name = (select name from recruiting.profiles where user_id = '22222222-2222-2222-2222-222222222222')
+          and created_at > now() - interval '1 minute' and not carried_over and edited_at is null
+     from recruiting.application_notes where body = 'Called back, prefers mornings.'));
+update recruiting.application_notes set body = 'Called back, prefers afternoons.' where body = 'Called back, prefers mornings.';
+select pg_temp.check('notes: the writer corrects the text; the time stays and edited_at is set',
+  (select created_at > now() - interval '1 minute' and edited_at is not null from recruiting.application_notes where body = 'Called back, prefers afternoons.'));
+reset role;
+select set_config('request.jwt.claims', '', true);
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+select pg_temp.check('notes: admin reads both notes', (select count(*) from recruiting.application_notes) = 2);
+update recruiting.application_notes set body = 'Changed by admin.' where body = 'Called back, prefers afternoons.';
+delete from recruiting.application_notes where body = 'Called back, prefers afternoons.';
+select pg_temp.check('notes: nobody changes or deletes someone else''s note',
+  (select count(*) from recruiting.application_notes where body = 'Called back, prefers afternoons.') = 1);
+savepoint sp;
+do $$ begin
+  update recruiting.application_status set notes = 'Old box.' where application_id = pg_temp.app(1);
+  raise notice 'UNEXPECTED: the old notes box took text';
+exception when check_violation then
+  raise notice 'expected: %', sqlerrm;
+end $$;
+rollback to sp;
+select pg_temp.check('notes: the old notes box is empty and stays empty',
+  (select count(*) from recruiting.application_status where notes is not null) = 0);
+savepoint sp;
+do $$ begin
+  update recruiting.application_notes set application_id = pg_temp.app(2) where true;
+  raise notice 'UNEXPECTED: a note was moved to another application';
+exception when insufficient_privilege then
+  raise notice 'expected: %', sqlerrm;
+end $$;
+rollback to sp;
+select pg_temp.check('notes: only the text column is writable', not has_column_privilege('authenticated', 'recruiting.application_notes', 'created_by', 'update'));
+reset role;
+select set_config('request.jwt.claims', '', true);
+alter table recruiting.application_notes disable trigger application_notes_stamp;   -- the trigger holds created_at
+update recruiting.application_notes set created_at = now() - interval '2 days' where body = 'Called back, prefers afternoons.';
+alter table recruiting.application_notes enable trigger application_notes_stamp;
+select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
+update recruiting.application_notes set body = 'Too late.' where body = 'Called back, prefers afternoons.';
+delete from recruiting.application_notes where body = 'Called back, prefers afternoons.';
+select pg_temp.check('notes: after 24 hours the writer can no longer change or delete it',
+  (select count(*) from recruiting.application_notes where body = 'Called back, prefers afternoons.') = 1);
+reset role;
+select pg_temp.as_user('33333333-3333-3333-3333-333333333333');
+select pg_temp.check('notes: manager reads none', (select count(*) from recruiting.application_notes) = 0);
+reset role;
+select pg_temp.as_user('22222222-2222-2222-2222-222222222222', 'aal1');
+select pg_temp.check('notes: a password-only session reads none', (select count(*) from recruiting.application_notes) = 0);
+reset role;
+select set_config('request.jwt.claims', '', true);
+insert into recruiting.profiles (user_id, role, name) values ('44444444-4444-4444-4444-444444444444', 'advertiser', 'Ad Person');
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+select pg_temp.check('notes: advertiser reads none', (select count(*) from recruiting.application_notes) = 0);
+reset role;
+select pg_temp.check('notes: anon has no privilege', not has_table_privilege('anon', 'recruiting.application_notes', 'select'));
+delete from recruiting.applications where id = pg_temp.app(1);
+select pg_temp.check('notes: deleting the application deletes its notes',
+  (select count(*) from recruiting.application_notes where body = 'Called back, prefers afternoons.') = 0);
 rollback;
