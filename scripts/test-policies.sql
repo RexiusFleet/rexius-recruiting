@@ -1836,3 +1836,51 @@ reset role;
 select pg_temp.check('follow-up: the manager view carries no follow-up column',
   not exists (select 1 from information_schema.columns where table_schema = 'recruiting' and table_name = 'applications_for_managers' and column_name like 'follow_up%'));
 rollback;
+
+-- ----- Outcome reasons (20261203000100) ------------------------------------------------------
+-- outcome_reasons: admin and HR read the list; nobody writes it from the browser. A reason holds
+-- only while the stage is an outcome stage (Not selected, Withdrawn); the trigger stamps who and
+-- when, refuses a retired reason, and clears it when the application leaves the outcome stages.
+begin;
+select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
+select pg_temp.check('reasons: hr reads the list', (select count(*) from recruiting.outcome_reasons) = 15);
+update recruiting.application_status set outcome_reason_id = 8 where application_id = pg_temp.app(1);
+select pg_temp.check('reasons: a reason outside an outcome stage is not kept',
+  (select outcome_reason_id is null from recruiting.application_status where application_id = pg_temp.app(1)));
+update recruiting.application_status set stage_id = 8 where application_id = pg_temp.app(1);
+update recruiting.application_status set outcome_reason_id = 8, outcome_reason_set_by = '11111111-1111-1111-1111-111111111111' where application_id = pg_temp.app(1);
+select pg_temp.check('reasons: hr picks one on a Withdrawn application, stamped with their id',
+  (select outcome_reason_id = 8 and outcome_reason_set_by = '22222222-2222-2222-2222-222222222222' and outcome_reason_set_at > now() - interval '1 minute'
+     from recruiting.application_status where application_id = pg_temp.app(1)));
+update recruiting.application_status set stage_id = 7 where application_id = pg_temp.app(1);
+select pg_temp.check('reasons: moving between outcome stages keeps it', (select outcome_reason_id = 8 from recruiting.application_status where application_id = pg_temp.app(1)));
+update recruiting.application_status set stage_id = 2 where application_id = pg_temp.app(1);
+select pg_temp.check('reasons: moving back into the pipeline clears it and its stamps',
+  (select outcome_reason_id is null and outcome_reason_set_by is null and outcome_reason_set_at is null from recruiting.application_status where application_id = pg_temp.app(1)));
+reset role;
+select set_config('request.jwt.claims', '', true);
+update recruiting.outcome_reasons set is_active = false where id = 9;
+select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
+update recruiting.application_status set stage_id = 7 where application_id = pg_temp.app(1);
+savepoint sp;
+do $$ begin
+  update recruiting.application_status set outcome_reason_id = 9 where application_id = pg_temp.app(1);
+  raise notice 'UNEXPECTED: a retired reason was picked';
+exception when check_violation then raise notice 'expected: %', sqlerrm; end $$;
+rollback to sp;
+select pg_temp.check('reasons: a retired reason cannot be picked', (select outcome_reason_id is null from recruiting.application_status where application_id = pg_temp.app(1)));
+savepoint sp;
+do $$ begin
+  insert into recruiting.outcome_reasons (side, label) values ('rexius', 'Made up');
+  raise notice 'UNEXPECTED: hr added a reason';
+exception when insufficient_privilege then raise notice 'expected: %', sqlerrm; end $$;
+rollback to sp;
+select pg_temp.check('reasons: app users cannot change the list',
+  not has_table_privilege('authenticated', 'recruiting.outcome_reasons', 'insert') and not has_table_privilege('authenticated', 'recruiting.outcome_reasons', 'update'));
+reset role;
+select pg_temp.as_user('33333333-3333-3333-3333-333333333333');
+select pg_temp.check('reasons: manager reads no list', (select count(*) from recruiting.outcome_reasons) = 0);
+reset role;
+select pg_temp.check('reasons: the manager view carries no reason column',
+  not exists (select 1 from information_schema.columns where table_schema = 'recruiting' and table_name = 'applications_for_managers' and column_name like 'outcome_reason%'));
+rollback;
