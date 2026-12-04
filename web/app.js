@@ -811,6 +811,7 @@
     var box = el("div", "follow-box" + (a.followUp ? " on" : "") + (followDue(a) ? " due" : ""));
     var today = oregonToday();
     var form = el("form", "review"); form.hidden = true;
+    form.noValidate = true;   // the submit handler checks the date; the browser's min would refuse an unchanged past date
     var head = el("div", "follow-head");
     var set = el("button", "btn small", "+ Set a follow-up"); set.type = "button";
     set.title = "A day to come back to this application, such as a promised call back";
@@ -852,6 +853,7 @@
       if (!day.value) { day.focus(); return; }
       // An unchanged date that has passed may stay (only the note changes); a new one may not.
       if (day.value < today && !(a.followUp && a.followUp.on === day.value)) { notice("A follow-up date cannot be in the past."); return; }
+      if (day.value > plusDays(365) && !(a.followUp && a.followUp.on === day.value)) { notice("A follow-up date can be at most a year ahead."); return; }
       saveFollowUp(a.id, { follow_up_on: day.value, follow_up_note: what.value.trim() || null });
     });
     box.appendChild(form);
@@ -894,6 +896,7 @@
   function interviewControl(a) {
     var box = el("div", "follow-box interview-box" + (a.interview ? " on" : ""));
     var form = el("form", "review"); form.hidden = true;
+    form.noValidate = true;   // the submit handler checks the date; the browser's min would refuse an unchanged past date
     var head = el("div", "follow-head");
     var set = el("button", "btn small", "+ Set an interview"); set.type = "button";
     set.title = "When and where the interview is. Nothing is sent to the applicant.";
@@ -1413,13 +1416,17 @@
     var on = isOutcomeStage(stageId) && reasons.some(function (x) { return x.is_active; });
     $("appBulkReasonBox").hidden = !on;
     var sel = $("appBulkReason");
-    if (on && !sel.options.length) {
+    var sig = reasons.filter(function (x) { return x.is_active; }).map(function (x) { return x.id + ":" + x.label; }).join("|");
+    if (on && sel.dataset.sig !== sig) {
+      var keepReason = sel.value; sel.innerHTML = ""; sel.dataset.sig = sig;
       var none = el("option", null, "Not recorded"); none.value = ""; sel.appendChild(none);
       ["rexius", "applicant"].forEach(function (side) {
         var g = el("optgroup"); g.label = SIDE_LABEL[side];
         reasons.filter(function (x) { return x.side === side && x.is_active; }).forEach(function (x) { var o = el("option", null, x.label); o.value = String(x.id); g.appendChild(o); });
         if (g.children.length) sel.appendChild(g);
       });
+      sel.value = keepReason;
+      if (sel.value !== keepReason) sel.value = "";
     }
     if (!on) sel.value = "";
   }
@@ -1450,6 +1457,9 @@
     var moved = 0, given = 0, failed = null;
     async function run(list, patch, onRow) {
       for (var i = 0; i < list.length && !failed; i += 100) {
+        // A save still running for one of these (a reason or stage picked in the drawer) goes
+        // first, so it cannot land after the bulk change and undo it.
+        await Promise.all(list.slice(i, i + 100).map(function (id) { return (writeChain[id] || Promise.resolve()).catch(function () {}); }));
         var r = await sb.from("application_status").update(patch).in("application_id", list.slice(i, i + 100)).select(STATUS_BACK + ", " + REASON_COLUMNS);
         if (r.error) { failed = r.error; break; }
         (r.data || []).forEach(function (row) {
@@ -2089,11 +2099,19 @@
     async function save() {
       var body = ta.value.trim(); if (!body || add.disabled) return;
       add.disabled = true; hint.textContent = "Saving…";
-      var res = await sb.from("application_notes").insert({ application_id: a.id, body: body }).select(NOTE_COLUMNS).single();
-      if (res.error) { showHint(); notice("Could not add the note: " + errText(res.error)); return; }
+      // The draft is taken now, so a drawer redrawn while the note saves (another save finishing)
+      // shows an empty box rather than the same text waiting to be added a second time.
       delete noteDrafts[a.id];
+      var res = await sb.from("application_notes").insert({ application_id: a.id, body: body }).select(NOTE_COLUMNS).single();
+      if (res.error) {
+        if (!noteDrafts[a.id]) noteDrafts[a.id] = body;
+        if (wrap.isConnected) showHint(); else if (selectedId === a.id) renderDrawer();
+        notice("Could not add the note: " + errText(res.error)); return;
+      }
       a.noteLog = sortNotes((a.noteLog || []).concat([noteFrom(res.data)])); finish(a);
-      if (selectedId === a.id && wrap.isConnected) { ta.value = ""; showHint(); draw(); }
+      if (selectedId !== a.id) return;
+      if (wrap.isConnected) { ta.value = ""; showHint(); draw(); }
+      else renderDrawer();   // the drawer was redrawn meanwhile: show the note in the new one
     }
     function draw() {
       ul.innerHTML = "";
@@ -2212,9 +2230,7 @@
       btn.disabled = false;
       if (res.error) { notice("Could not log the contact: " + errText(res.error)); return; }
       sum.value = ""; fold(false);
-      if (selectedId !== a.id) return;
-      var r2 = await sb.from("contacts").select(CONTACT_COLS).eq("application_id", a.id).order("at", { ascending: false });
-      renderContacts(r2.data || [], r2.error);
+      reloadContacts(a);   // checks the drawer still shows this application when the read returns
     });
     open.addEventListener("click", function () { quick.hidden = true; });
     cancel.addEventListener("click", function () { quick.hidden = false; });
@@ -2270,7 +2286,10 @@
     gap.value = "2"; lg.appendChild(gap);
     box.appendChild(btn); box.appendChild(lg);
     btn.addEventListener("click", async function () {
-      var tries = (shownContacts.id === a.id ? shownContacts.rows : []).filter(function (c) { return c.template_key === NO_ANSWER_KEY; }).length + 1;
+      // Tries since the last other contact, the same count as the list's badge; from the drawer's
+      // log when it is loaded, otherwise from what the list loaded.
+      var since = shownContacts.id === a.id ? noAnswerFrom(shownContacts.rows) : a.noAnswer;
+      var tries = (since ? since.n : 0) + 1;
       var days = +gap.value, today = oregonToday();
       var nextOn = days ? workdayAfter(today, days) : null;
       var prev = a.followUp ? { on: a.followUp.on, note: a.followUp.note } : null;

@@ -1734,9 +1734,16 @@ select pg_temp.check('notes: hr adds a note stamped with their own name and now'
   (select created_by = '22222222-2222-2222-2222-222222222222' and author_name = (select name from recruiting.profiles where user_id = '22222222-2222-2222-2222-222222222222')
           and created_at > now() - interval '1 minute' and not carried_over and edited_at is null
      from recruiting.application_notes where body = 'Called back, prefers mornings.'));
+-- Backdate the note two hours (inside the 24-hour window) so "the time stays" can fail.
+reset role;
+select set_config('request.jwt.claims', '', true);
+alter table recruiting.application_notes disable trigger application_notes_stamp;
+update recruiting.application_notes set created_at = now() - interval '2 hours' where body = 'Called back, prefers mornings.';
+alter table recruiting.application_notes enable trigger application_notes_stamp;
+select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
 update recruiting.application_notes set body = 'Called back, prefers afternoons.' where body = 'Called back, prefers mornings.';
 select pg_temp.check('notes: the writer corrects the text; the time stays and edited_at is set',
-  (select created_at > now() - interval '1 minute' and edited_at is not null from recruiting.application_notes where body = 'Called back, prefers afternoons.'));
+  (select created_at < now() - interval '1 hour' and edited_at is not null from recruiting.application_notes where body = 'Called back, prefers afternoons.'));
 reset role;
 select set_config('request.jwt.claims', '', true);
 select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
@@ -1821,6 +1828,12 @@ select pg_temp.check('follow-up: a passed date stays while the note changes, res
      from recruiting.application_status where application_id = pg_temp.app(1)));
 update recruiting.application_status set stage_id = stage_id where application_id = pg_temp.app(1);
 select pg_temp.check('follow-up: an unrelated update keeps it', (select follow_up_note = 'Left a voicemail, try again' from recruiting.application_status where application_id = pg_temp.app(1)));
+select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
+update recruiting.application_status set follow_up_set_by = '22222222-2222-2222-2222-222222222222', follow_up_set_at = now() - interval '9 days' where application_id = pg_temp.app(1);
+select pg_temp.check('follow-up: an update by someone else, and a spoofed stamp with the date unchanged, keep who and when',
+  (select follow_up_set_by = '11111111-1111-1111-1111-111111111111' and follow_up_set_at > now() - interval '1 minute'
+     from recruiting.application_status where application_id = pg_temp.app(1)));
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
 update recruiting.application_status set follow_up_on = null where application_id = pg_temp.app(1);
 select pg_temp.check('follow-up: clearing the date blanks the note and stamps',
   (select follow_up_note is null and follow_up_set_by is null and follow_up_set_at is null from recruiting.application_status where application_id = pg_temp.app(1)));
@@ -1869,6 +1882,12 @@ select pg_temp.check('interview: a long-passed time stays while the place change
      from recruiting.application_status where application_id = pg_temp.app(1)));
 update recruiting.application_status set stage_id = stage_id where application_id = pg_temp.app(1);
 select pg_temp.check('interview: an unrelated update keeps it', (select interview_where = 'Phone' from recruiting.application_status where application_id = pg_temp.app(1)));
+select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
+update recruiting.application_status set interview_set_by = '22222222-2222-2222-2222-222222222222', interview_set_at = now() - interval '9 days' where application_id = pg_temp.app(1);
+select pg_temp.check('interview: an update by someone else, and a spoofed stamp with the time unchanged, keep who and when',
+  (select interview_set_by = '11111111-1111-1111-1111-111111111111' and interview_set_at > now() - interval '1 minute'
+     from recruiting.application_status where application_id = pg_temp.app(1)));
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
 update recruiting.application_status set interview_at = null where application_id = pg_temp.app(1);
 select pg_temp.check('interview: clearing the time blanks the place and stamps',
   (select interview_where is null and interview_set_by is null and interview_set_at is null from recruiting.application_status where application_id = pg_temp.app(1)));
