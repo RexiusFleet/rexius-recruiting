@@ -20,7 +20,19 @@
   var CHANNEL_LABEL = { rexius_com: "rexius.com", indeed: "Indeed", craigslist: "Craigslist", google_ads: "Google Ads", referral: "Referral", other: "Other" };
   var STATUS_LABEL = { draft: "Draft", open: "Open", closed: "Closed" };
 
+  // Outcome reasons (2026-12-04): reasons could be picked from December 4, 2026, so outcomes
+  // before then are left out by default; with them in, "Not recorded" would mostly measure the
+  // date the box appeared, not whether staff use it.
+  var SIDE_LABEL = { rexius: "Our decision", applicant: "Applicant's decision", none: "Not recorded" };
+  var SIDE_ORDER = { rexius: 1, applicant: 2, none: 3 };
+  var OUTCOME_ERA = { key: "since_reasons", label: "Outcomes", def: "true",
+    options: [{ value: "true", label: "Since reasons began (Dec 4, 2026)" }, { value: "", label: "All, including earlier ones" }] };
+
   // Column: { key, label, num (right-align, number format), bar (draw a bar relative to the max), fmt(value, row) }
+  // A report with `pre` gets menus above the table that narrow the view's rows before `build`
+  // (so totals and shares follow the choice); `prep` adds derived fields first. Each pre entry is
+  // { key, label, all, fmt?, desc? } with a menu of the values seen, or { key, label, def,
+  // options: [{ value, label }] } for a fixed menu ("" = no narrowing).
   var REPORTS = [
     { key: "source-stage", who: "ads", title: "Applications by source and stage", view: "report_applications_by_source_stage",
       desc: "Where applicants heard about the job (as answered on the form) against the stage each is in now.",
@@ -71,6 +83,14 @@
         { key: "avg_days_to_respond", label: "Avg days to respond", num: true },
         { key: "last_offer", label: "Last offer", fmt: function (v) { return v ? RR.fmtDay(v) : ""; } }
       ] },
+    { key: "outcome-reasons", title: "Outcome reasons", view: "report_outcome_reasons", prep: prepOutcomes,
+      pre: [OUTCOME_ERA, { key: "month", label: "Month", all: "All months", fmt: monthLabel, desc: true }, { key: "location", label: "Location", all: "All locations" }, { key: "pos_label", label: "Position", all: "All positions" }],
+      desc: "Why applications ended without a hire: the reason staff picked for each application now in Not selected or Withdrawn, our decision or the applicant's. The reason is optional, so “Not recorded” counts outcomes with none. Month is when the application reached its outcome.",
+      build: buildOutcomeReasons },
+    { key: "outcome-positions", title: "Outcome reasons by position", view: "report_outcome_reasons", prep: prepOutcomes,
+      pre: [OUTCOME_ERA, { key: "month", label: "Month", all: "All months", fmt: monthLabel, desc: true }, { key: "location", label: "Location", all: "All locations" }],
+      desc: "For each position, how many applications ended without a hire, split into our decision, the applicant's decision and not recorded, with the most common reason.",
+      build: buildOutcomePositions },
     { key: "time-to-fill", title: "Time to fill per opening", view: "report_time_to_fill",
       desc: "One line per opening: a position that closes and reopens next season gets a new line. Applicants applied from the day it opened until it next opened; hires are those of them who reached Hired, whenever that was. Correct opening dates on the Positions page.",
       columns: [
@@ -160,6 +180,8 @@
     if (current !== key) return;
     if (r.error) { box.innerHTML = ""; box.appendChild(el("div", "empty", "Could not load the report: " + RR.errText(r.error))); return; }
     var rows = r.data || [];
+    if (rep.prep) rows = rep.prep(rows);
+    if (rep.pre) { openPre(rep, key, rows, box); return; }
     var table = rep.build ? rep.build(rows.map(function (x) { return Object.assign({}, x); })) : { columns: rep.columns, rows: rep.sort ? rows.slice().sort(rep.sort) : rows.slice() };
     box.innerHTML = "";
     if (!table.rows.length) { lastTable = table; box.appendChild(el("div", "empty", table.empty || "Nothing to report yet.")); return; }
@@ -189,6 +211,118 @@
     $("reportNote").textContent = table.note || "";
   }
   var filterChoice = {};
+
+  // Menus that narrow the view's rows before the report is built (rep.pre). Choices are kept
+  // per report for the session, like filterChoice.
+  var preChoice = {};
+  function openPre(rep, key, rows, box) {
+    box.innerHTML = "";
+    var saved = preChoice[key] || (preChoice[key] = {});
+    var bar = el("div", "report-filters"), holder = el("div"), sels = [];
+    rep.pre.forEach(function (f) {
+      var lab = el("label", "report-filter", f.label + " "), sel = el("select");
+      var opts = f.options;
+      if (!opts) {
+        var vals = [];
+        rows.forEach(function (row) { var v = row[f.key]; if (v != null && vals.indexOf(String(v)) < 0) vals.push(String(v)); });
+        vals.sort(function (a, b) { return f.desc ? b.localeCompare(a) : a.localeCompare(b); });
+        opts = [{ value: "", label: f.all }].concat(vals.map(function (v) { return { value: v, label: f.fmt ? f.fmt(v) : v }; }));
+      }
+      opts.forEach(function (o) { var op = el("option", null, o.label); op.value = o.value; sel.appendChild(op); });
+      var want = saved[f.key] != null ? saved[f.key] : (f.def != null ? f.def : "");
+      sel.value = opts.some(function (o) { return o.value === want; }) ? want : opts[0].value;
+      sel.addEventListener("change", draw);
+      sels.push({ f: f, sel: sel });
+      lab.appendChild(sel); bar.appendChild(lab);
+    });
+    box.appendChild(bar); box.appendChild(holder);
+    function draw() {
+      var shown = rows.filter(function (row) {
+        return sels.every(function (s) { saved[s.f.key] = s.sel.value; return !s.sel.value || String(row[s.f.key]) === s.sel.value; });
+      });
+      var table = rep.build(shown.map(function (x) { return Object.assign({}, x); }));
+      lastTable = table;
+      holder.innerHTML = "";
+      $("reportNote").textContent = table.rows.length ? (table.note || "") : "";
+      if (!table.rows.length) { $("reportCsv").disabled = true; holder.appendChild(el("div", "empty", rows.length ? "Nothing matches these choices." : (table.empty || "Nothing to report yet."))); return; }
+      holder.appendChild(renderTable(table));
+      $("reportCsv").disabled = false;
+    }
+    draw();
+  }
+
+  // ---------- Outcome reasons (report_outcome_reasons) ----------
+  function prepOutcomes(rows) {
+    rows.forEach(function (r) {
+      r.since_reasons = r.since_reasons ? "true" : "false";
+      r.pos_label = (r.position_title || "(no matched position)") + " · " + r.location;
+    });
+    return rows;
+  }
+  function outcomeStages() { return RR.state().stages.filter(function (s) { return s.is_terminal && !s.is_hired && !s.is_archive; }).map(function (s) { return s.name; }); }
+  function pctTxt(n, d) { return d ? Math.round(100 * n / d) + "%" : ""; }
+  var OUTCOME_EMPTY = "No application has ended in Not selected or Withdrawn yet.";
+  // One row per reason, grouped by side with a subtotal row for each side, and a share of all
+  // outcomes shown.
+  function buildOutcomeReasons(rows) {
+    var stages = outcomeStages(), groups = Object.create(null), total = 0;
+    rows.forEach(function (r) { if (stages.indexOf(r.stage_name) < 0) stages.push(r.stage_name); });
+    rows.forEach(function (r) {
+      var g = groups[r.side] || (groups[r.side] = { reasons: Object.create(null), sum: { _total: 0 } });
+      var rk = r.reason_id == null ? "none" : String(r.reason_id);
+      var row = g.reasons[rk] || (g.reasons[rk] = { side: SIDE_LABEL[r.side] || r.side, reason: r.reason_id == null ? "(no reason picked)" : r.reason_label + (r.reason_active === false ? " (retired)" : ""), _sort: r.reason_sort == null ? 0 : r.reason_sort, _total: 0 });
+      var n = Number(r.applications) || 0;
+      row[r.stage_name] = (row[r.stage_name] || 0) + n; row._total += n;
+      g.sum[r.stage_name] = (g.sum[r.stage_name] || 0) + n; g.sum._total += n;
+      total += n;
+    });
+    var out = [];
+    Object.keys(groups).sort(function (a, b) { return (SIDE_ORDER[a] || 9) - (SIDE_ORDER[b] || 9); }).forEach(function (side) {
+      var g = groups[side], list = Object.keys(g.reasons).map(function (k) { return g.reasons[k]; });
+      list.sort(function (a, b) { return a._sort - b._sort || a.reason.localeCompare(b.reason); });
+      if (side !== "none") out.push(Object.assign({ side: SIDE_LABEL[side] || side, reason: side === "rexius" ? "All our decisions" : "All applicant decisions", _cls: "subtotal" }, g.sum));
+      out = out.concat(list);
+    });
+    out.forEach(function (r) { r._share = pctTxt(r._total, total); });
+    var none = groups.none ? groups.none.sum._total : 0;
+    var columns = [{ key: "side", label: "Side" }, { key: "reason", label: "Reason" }];
+    stages.forEach(function (s) { columns.push({ key: s, label: s, num: true }); });
+    columns.push({ key: "_total", label: "Total", num: true, bar: true }, { key: "_share", label: "Share", num: true });
+    return {
+      empty: OUTCOME_EMPTY, columns: columns, rows: out,
+      note: total ? total.toLocaleString() + " outcome" + (total === 1 ? "" : "s") + "; " + none.toLocaleString() + " (" + pctTxt(none, total) + ") with no reason recorded. Share is of all outcomes shown; the “All …” lines total their side." : ""
+    };
+  }
+  // One row per position: outcomes by side, the share not recorded and the most common reason.
+  function buildOutcomePositions(rows) {
+    var byPos = Object.create(null);
+    rows.forEach(function (r) {
+      var p = byPos[r.pos_label] || (byPos[r.pos_label] = { pos: r.pos_label, total: 0, rexius: 0, applicant: 0, none: 0, reasons: Object.create(null) });
+      var n = Number(r.applications) || 0;
+      p.total += n; p[r.side] = (p[r.side] || 0) + n;
+      if (r.reason_id != null) { var lbl = r.reason_label + " (" + (r.side === "rexius" ? "ours" : "theirs") + ")"; p.reasons[lbl] = (p.reasons[lbl] || 0) + n; }
+    });
+    var out = Object.keys(byPos).map(function (k) {
+      var p = byPos[k], top = Object.keys(p.reasons).sort(function (a, b) { return p.reasons[b] - p.reasons[a] || a.localeCompare(b); });
+      p.none_pct = pctTxt(p.none, p.total);
+      p.top = top.length ? top[0] + " · " + p.reasons[top[0]] + (top.length > 1 && p.reasons[top[1]] === p.reasons[top[0]] ? " (tied)" : "") : "";
+      return p;
+    }).sort(function (a, b) { return b.total - a.total || a.pos.localeCompare(b.pos); });
+    return {
+      empty: OUTCOME_EMPTY,
+      columns: [
+        { key: "pos", label: "Position" },
+        { key: "total", label: "Outcomes", num: true, bar: true },
+        { key: "rexius", label: "Our decision", num: true },
+        { key: "applicant", label: "Applicant's decision", num: true },
+        { key: "none", label: "Not recorded", num: true },
+        { key: "none_pct", label: "Not recorded %", num: true },
+        { key: "top", label: "Most common reason" }
+      ],
+      rows: out,
+      note: "Rows with no matched position are applications nothing matched to a position. A position with only a few outcomes says little on its own."
+    };
+  }
 
   // ---------- Market history (market_checks, all positions) ----------
   // Finished runs only (a summary and no error). Read in pages of 500, oldest first, so the
@@ -356,7 +490,7 @@
     t.columns.forEach(function (c) { if (c.bar) max[c.key] = t.rows.reduce(function (m, r) { return Math.max(m, Number(r[c.key]) || 0); }, 0); });
     var tbody = el("tbody");
     t.rows.forEach(function (r) {
-      var tr = el("tr");
+      var tr = el("tr", r._cls || "");
       t.columns.forEach(function (c) {
         var td = el("td", c.num ? "num" : "");
         if (c.bar && max[c.key]) {
