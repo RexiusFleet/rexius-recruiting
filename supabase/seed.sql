@@ -126,7 +126,9 @@ select id, 'indeed', 'https://www.indeed.com/viewjob?jk=example', (now() at time
 from recruiting.positions where title = 'Landscape Maintenance Crew Member' and location = 'Eugene/Springfield';
 
 insert into recruiting.channel_spend (posting_id, period_start, period_end, spend, views, applies)
-select id, date_trunc('month', (now() at time zone 'America/Los_Angeles')::date)::date - interval '1 month', date_trunc('month', (now() at time zone 'America/Los_Angeles')::date)::date - 1, 240.00, 1850, 31
+-- The last 30 days, so every seeded application falls inside it (cost per applicant divides by
+-- the applicants submitted inside a spend period, migration 20261204000400).
+select id, (now() at time zone 'America/Los_Angeles')::date - 30, (now() at time zone 'America/Los_Angeles')::date, 240.00, 1850, 31
 from recruiting.postings;
 
 -- Phase 9a: one finished market check so the position page has something to show locally.
