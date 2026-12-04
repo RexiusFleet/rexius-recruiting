@@ -81,7 +81,7 @@
   var $ = function (id) { return document.getElementById(id); };
   var el = function (tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 
-  function emptyFilters() { return { q: "", forms: {}, locs: {}, pos: {}, src: {}, sent: {}, tags: {}, reason: {}, stages: {}, from: "", to: "", resumeOnly: false, dupOnly: false, leadOnly: false, waitOnly: false, followOnly: false, showArchived: false }; }
+  function emptyFilters() { return { q: "", forms: {}, locs: {}, pos: {}, src: {}, sent: {}, tags: {}, reason: {}, stages: {}, from: "", to: "", resumeOnly: false, dupOnly: false, leadOnly: false, waitOnly: false, followOnly: false, noAnswerOnly: false, showArchived: false }; }
 
   // ---------- Text helpers ----------
   function toText(v) {
@@ -537,7 +537,7 @@
   }
   var STAFF_COLUMNS = "id, jotform_submission_id, form_id, submitted_at, imported_at, name, email, email_norm, phone, phone_norm, contact_purged_at, files_purged_at, city, state, location, position_text, position_id, source, source_detail, referred_by, available_start, has_resume, language, jotform_url, origin, entered_by, entered_at, " +
     "application_status(stage_id, assigned_to, tags, stage_since, updated_at, " + LEAD_COLUMNS + ", " + FOLLOW_COLUMNS + ", " + REASON_COLUMNS + "), application_files(id, storage_path, original_name, kind), status_history(to_stage_id), " +
-    "application_notes(" + NOTE_COLUMNS + ")";
+    "application_notes(" + NOTE_COLUMNS + "), contacts(at, template_key)";
 
   // Good lead (migration 20261113000100): a flag beside the stage, with a reason, an optional
   // revisit date and the day the flag stops holding the contact details and files.
@@ -578,7 +578,7 @@
       origin: row.origin || "jotform", enteredBy: row.entered_by || null, enteredAt: row.entered_at ? new Date(row.entered_at) : null,
       jotformUrl: row.jotform_url || "", submissionId: row.jotform_submission_id,
       stageId: st.stage_id, assignedTo: st.assigned_to || "", noteLog: sortNotes((row.application_notes || []).map(noteFrom)), statusAt: st.updated_at || null, tags: st.tags || [], stageSince: st.stage_since ? new Date(st.stage_since) : null,
-      lead: leadFrom(st), followUp: followFrom(st),
+      lead: leadFrom(st), followUp: followFrom(st), noAnswer: noAnswerFrom(row.contacts),
       outcomeReasonId: st.outcome_reason_id != null ? st.outcome_reason_id : null, outcomeReasonBy: st.outcome_reason_set_by || null, outcomeReasonAt: st.outcome_reason_set_at ? new Date(st.outcome_reason_set_at) : null,
       furthestSort: furthest,
       files: files
@@ -895,7 +895,7 @@
   // filtering out everything. Clear filters clears what is kept too.
   var filtersRestored = false, keptNote = false, keptSig = "";
   var FILTER_SETS = ["forms", "locs", "pos", "src", "sent", "tags", "reason", "stages"];
-  var FILTER_FLAGS = ["resumeOnly", "dupOnly", "leadOnly", "waitOnly", "followOnly", "showArchived"];
+  var FILTER_FLAGS = ["resumeOnly", "dupOnly", "leadOnly", "waitOnly", "followOnly", "noAnswerOnly", "showArchived"];
   function filtersKey() { return session && session.user ? "rr.filters." + session.user.id : null; }
   function saveFilters() {
     var key = filtersKey(); if (!key || !filtersRestored) return;
@@ -922,7 +922,7 @@
       filters[k] = {};
       (Array.isArray(saved[k]) ? saved[k] : []).forEach(function (v) { if (ok[v]) filters[k][k === "stages" ? +v : v] = true; });
     });
-    FILTER_FLAGS.forEach(function (k) { filters[k] = !!saved[k] && (k !== "followOnly" || staff); });
+    FILTER_FLAGS.forEach(function (k) { filters[k] = !!saved[k] && ((k !== "followOnly" && k !== "noAnswerOnly") || staff); });
     if (filters.showArchived && archiveId === null) filters.showArchived = false;
     var day = /^\d{4}-\d{2}-\d{2}$/;
     filters.from = day.test(saved.from || "") ? saved.from : ""; filters.to = day.test(saved.to || "") ? saved.to : "";
@@ -987,6 +987,7 @@
       if (filters.leadOnly && !a.lead) return false;
       if (filters.waitOnly && overdue(a) == null) return false;
       if (filters.followOnly && !followDue(a)) return false;
+      if (filters.noAnswerOnly && noAnswerTries(a) < NO_ANSWER_FILTER_MIN) return false;
       return true;
     });
   }
@@ -1193,6 +1194,8 @@
     $("waitN").textContent = waitTotal ? String(waitTotal) : "";
     var followTotal = apps.filter(followDue).length;
     $("followN").textContent = followTotal ? String(followTotal) : "";
+    var noAnswerTotal = apps.filter(function (a) { return noAnswerTries(a) >= NO_ANSWER_FILTER_MIN; }).length;
+    $("noAnswerN").textContent = noAnswerTotal ? String(noAnswerTotal) : "";
     var count = $("count"); count.textContent = "";
     if (apps.length) {
       count.appendChild(document.createTextNode(filtered ? rows.length.toLocaleString() + " of " + base.toLocaleString() + " applications match" : rows.length.toLocaleString() + " applications"));
@@ -1239,6 +1242,7 @@
       if (a.lead) { var star = el("span", "lead", "★"); star.title = "Good lead" + (a.lead.reason ? ": " + a.lead.reason : "") + (a.lead.revisitOn ? " (revisit " + fmtDay(a.lead.revisitOn) + ")" : ""); star.setAttribute("aria-label", "Good lead"); tdN.appendChild(star); }
       else if (a.leadDups && a.leadDups.length) { var past = el("span", "lead past", "★ earlier lead"); past.title = "An earlier application from this person is flagged as a good lead"; tdN.appendChild(past); }
       if (followDue(a)) { var fu = el("span", "follow", "Follow up"); fu.title = followText(a.followUp); fu.setAttribute("aria-label", followText(a.followUp)); tdN.appendChild(fu); }
+      if (noAnswerTries(a)) { var na = el("span", "tries", noAnswerTries(a) + (noAnswerTries(a) === 1 ? " try" : " tries")); na.title = noAnswerText(a); na.setAttribute("aria-label", noAnswerText(a)); tdN.appendChild(na); }
       if (overdue(a) != null) { var w = el("span", "wait", daysInStage(a) + " d"); w.title = "Needs attention: " + waitText(a); w.setAttribute("aria-label", "Needs attention, " + waitText(a)); tdN.appendChild(w); }
       tdN.appendChild(el("small", null, a.contactPurged ? "contact details removed" : (a.email || a.phone || "")));
       tr.appendChild(tdN);
@@ -1999,6 +2003,11 @@
   function renderContacts(rows, error) {
     var ul = $("contactList"); if (!ul) return; ul.innerHTML = "";
     shownContacts = { id: error ? null : selectedId, rows: error ? [] : rows };
+    var cur = !error && appById[selectedId];
+    if (cur) {
+      var was = cur.noAnswer ? cur.noAnswer.n : 0; cur.noAnswer = noAnswerFrom(rows);
+      if ((cur.noAnswer ? cur.noAnswer.n : 0) !== was) render();
+    }
     if (error) { ul.appendChild(el("li", "hint", "Could not load the contact log: " + errText(error))); return; }
     if (!rows.length) { ul.appendChild(el("li", "hint", "No contact logged yet.")); return; }
     rows.forEach(function (c) {
@@ -2035,11 +2044,12 @@
     // Start from a message template (contact-templates.js); its id goes in template_key.
     var tmpl = window.RR && RR.contactTemplates ? RR.contactTemplates.attach(form, { app: a, myName: profile && profile.name, summary: sum, kind: kind }) : null;
     function localStamp(d) { var p = function (n) { return String(n).padStart(2, "0"); }; return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate()) + "T" + p(d.getHours()) + ":" + p(d.getMinutes()); }
+    var prefilled = "";
     function fold(show) {
       form.hidden = !show; open.hidden = show; werr.textContent = "";
       // max is the end of today so a form left open a while is not refused by its own limit; the
       // check on save (and the database) catch a later time today.
-      if (show) { var now = localStamp(new Date()); when.value = now; when.max = now.slice(0, 10) + "T23:59"; sum.focus(); if (tmpl) tmpl.opened(); }
+      if (show) { var now = localStamp(new Date()); when.value = prefilled = now; when.max = now.slice(0, 10) + "T23:59"; sum.focus(); if (tmpl) tmpl.opened(); }
       else if (tmpl) tmpl.reset();
     }
     open.addEventListener("click", function () { fold(true); });
@@ -2048,7 +2058,9 @@
       e.preventDefault();
       var summary = sum.value.trim(); if (!summary) return;
       // datetime-local has no zone: "YYYY-MM-DDTHH:MM" parses as this computer's local time.
-      var at = when.value ? new Date(when.value) : new Date();
+      // Left at the time filled in when the form opened: use the moment of saving, to the second,
+      // so the entry sorts after a "Called, no answer" logged a few seconds earlier.
+      var at = !when.value || when.value === prefilled ? new Date() : new Date(when.value);
       werr.textContent = "";
       if (isNaN(at)) { werr.textContent = "Enter the date and time of the contact."; return; }
       if (at - Date.now() > 5 * 60 * 1000) { werr.textContent = "A contact cannot be in the future."; return; }
@@ -2077,6 +2089,27 @@
   // removes that log entry and puts the earlier follow-up back. Nothing else changes: the stage
   // stays where it is, even after several tries.
   var NO_ANSWER_KEY = "no_answer";
+  // No-answer count (2026-12-04): "Called, no answer" entries since the last other contact
+  // (a call that got through, an email, a reply), so a contact that reached the applicant starts
+  // the count again. The list shows it as "2 tries" and the filter "No answer, 2+ tries" finds
+  // them, only while the application is in an open stage: once it is closed or archived the
+  // tries no longer need anyone. Read from the contact log, admin and HR only.
+  var NO_ANSWER_FILTER_MIN = 2;
+  function noAnswerFrom(contacts) {
+    var rows = (contacts || []).slice().sort(function (x, y) { return x.at < y.at ? 1 : x.at > y.at ? -1 : 0; });
+    var n = 0, last = null;
+    for (var i = 0; i < rows.length && rows[i].template_key === NO_ANSWER_KEY; i++) { n++; if (!last) last = new Date(rows[i].at); }
+    return n ? { n: n, last: last } : null;
+  }
+  function noAnswerTries(a) {
+    if (!a.noAnswer) return 0;
+    var st = stageById[a.stageId];
+    return st && !st.is_terminal && !st.is_archive ? a.noAnswer.n : 0;
+  }
+  function noAnswerText(a) {
+    var n = a.noAnswer ? a.noAnswer.n : 0;
+    return n + (n === 1 ? " call" : " calls") + " with no answer since the last contact" + (a.noAnswer && a.noAnswer.last ? ", latest " + fmtDate(a.noAnswer.last) : "");
+  }
   var NO_ANSWER_GAPS = [["tomorrow", 1], ["in 2 days", 2], ["in a week", 7], ["no follow-up", 0]];
   function workdayAfter(ymdText, n) {
     var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(ymdText);
@@ -2292,12 +2325,12 @@
   function exportCsv() {
     var rows = sortRows(applyFilters());
     var head = ["Name", "Email", "Phone", "City", "State", "Applied", "Form", "Origin", "Entered by", "Location", "Position", "Matched opening", "Heard from", "Referred by", "Can start", "Status", "In stage since", "Sent to", "Resume", "Files", "Good lead"];
-    if (staff) head = head.concat(["Tags", "Notes", "Jotform link", "Lead reason", "Lead revisit", "Lead kept until", "Follow up on", "Follow-up", "Outcome reason"]);
+    if (staff) head = head.concat(["Tags", "Notes", "Jotform link", "Lead reason", "Lead revisit", "Lead kept until", "Follow up on", "Follow-up", "Outcome reason", "Calls, no answer"]);
     var lines = [head.join(",")];
     rows.forEach(function (a) {
       var cells = [a.name, a.email, a.phone, a.city, a.state, a.dateKey, a.form, a.origin, a.enteredBy ? (profileNames[a.enteredBy] || "removed user") : "", a.location, a.positionText, a.positionTitle, a.source + (a.sourceDetail ? " (" + a.sourceDetail + ")" : ""), a.referredBy, a.availableStart,
         stageName(a.stageId), a.stageSince ? ymd(a.stageSince) : "", a.assignedTo, a.files.some(function (f) { return f.kind === "resume"; }) ? "yes" : "no", a.files.map(fileLabel).join("; "), a.lead ? "yes" : ""];
-      if (staff) cells = cells.concat([a.tags.join("; "), notesText(a), a.jotformUrl, a.lead ? a.lead.reason : "", a.lead ? a.lead.revisitOn : "", a.lead ? a.lead.keepUntil : "", a.followUp ? a.followUp.on : "", a.followUp ? a.followUp.note : "", reasonLabel(a)]);
+      if (staff) cells = cells.concat([a.tags.join("; "), notesText(a), a.jotformUrl, a.lead ? a.lead.reason : "", a.lead ? a.lead.revisitOn : "", a.lead ? a.lead.keepUntil : "", a.followUp ? a.followUp.on : "", a.followUp ? a.followUp.note : "", reasonLabel(a), a.noAnswer ? String(a.noAnswer.n) : ""]);
       lines.push(cells.map(csvCell).join(","));
     });
     var blob = new Blob(["﻿" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
@@ -2426,11 +2459,12 @@
   $("leadOnly").addEventListener("change", function () { filters.leadOnly = this.checked; shown = SHOW_STEP; render(); });
   $("waitOnly").addEventListener("change", function () { filters.waitOnly = this.checked; shown = SHOW_STEP; render(); });
   $("followOnly").addEventListener("change", function () { filters.followOnly = this.checked; shown = SHOW_STEP; render(); });
+  $("noAnswerOnly").addEventListener("change", function () { filters.noAnswerOnly = this.checked; shown = SHOW_STEP; render(); });
   $("showArchived").addEventListener("change", function () { setShowArchived(this.checked); render(); });
   $("sort").addEventListener("change", function () { var p = this.value.split(":"); sort = { key: p[0], dir: p[1] }; render(); });
   $("clearBtn").addEventListener("click", function () {
     filters = emptyFilters();
-    $("q").value = ""; $("from").value = ""; $("to").value = ""; $("resumeOnly").checked = false; $("dupOnly").checked = false; $("leadOnly").checked = false; $("waitOnly").checked = false; $("followOnly").checked = false; $("showArchived").checked = false;
+    $("q").value = ""; $("from").value = ""; $("to").value = ""; $("resumeOnly").checked = false; $("dupOnly").checked = false; $("leadOnly").checked = false; $("waitOnly").checked = false; $("followOnly").checked = false; $("noAnswerOnly").checked = false; $("showArchived").checked = false;
     buildFilterOptions(); shown = SHOW_STEP; render();
   });
   $("moreBtn").addEventListener("click", function () { shown += SHOW_STEP; render(); });
