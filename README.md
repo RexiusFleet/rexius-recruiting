@@ -2248,6 +2248,32 @@ Checked on the local stack on 2026-12-04: the buttons and J/K stepped through fi
 applications in order with the ends disabled, J in the note box did nothing, a search that
 left the open application out hid the arrows, and the head fits a phone screen.
 
+## What remembering filters created
+
+`web/` only (2026-12-04, branch `claude/applications-remember-filters`); nothing to apply or
+deploy.
+
+The Applications page keeps each user's filters and sort in their browser and puts them back at
+the next sign-in or reload: the Form, Location, Position, Source, Sent to and Tags ticks, the
+stage chips, the date range, the switches under Other (Has a resume, Applied more than once,
+Good leads, Needs attention, Follow-ups due, Include archived) and the sort. While they are in
+force the count line says "filters kept from your last visit" with a **Clear** link; the hint
+goes once anything is changed, and **Clear filters** clears what is kept as well.
+
+- **Where**: `localStorage` under `rr.filters.<user id>`, so two people on one computer each
+  get their own, and nothing is sent anywhere.
+- **Not kept**: the search box, because it can hold an applicant's name, email or phone. What
+  is kept are position, source and form names, Sent to names, tags, stage numbers, dates and
+  on/off switches; no applicant data.
+- **Stale values**: a kept tick for something no longer in its list (a position nobody has
+  applied to since, a tag removed everywhere) is dropped instead of filtering out everything.
+  Tags and Follow-ups due are kept only for admin and HR.
+
+Checked on the local stack on 2026-12-04: Location, Has a resume, an Applied chip, Name A–Z
+and a search were set as HR; after a reload all but the search came back with the hint, a
+change removed the hint, Clear filters emptied what was kept, and the admin signing in on the
+same browser started with clean filters.
+
 ## Manual steps in Supabase (do these in order)
 
 You need: a terminal with Node 22 or newer (the Supabase CLI runs through `npx`; the
