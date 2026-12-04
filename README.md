@@ -2522,6 +2522,23 @@ Dec 14 showed with its date but stayed out of this week; one on Dec 1 showed as 
 a time two months back was refused by the form; the sort put Dec 7, Dec 14, Dec 1, then the
 rest; Clear removed it.
 
+## What bulk tags created
+
+`web/` only (2026-12-04, branch `claude/applications-bulk-tags`); nothing to apply or deploy.
+
+The bulk bar (tick applications in the list; admin and HR) has a **Tag** box beside "Move to",
+suggesting the tags already in use, with **Add tag** and **Remove tag** (Enter adds). One tag at a
+time goes on, or comes off, every selected application. Tags match without regard to case: "job
+fair" and "Job fair" are one tag, and an added tag takes the spelling already in use. Commas are
+removed (the drawer's Tags box is comma separated) and a tag is at most 40 characters.
+Applications that already have the tag (or, for Remove, do not) are left alone, and the confirm
+says how many. Each application is its own update, made after any save still running for it in
+the drawer; the notice says how many changed and how many could not be.
+
+Checked on the local stack on 2026-12-04: "job fair," added to three selected applications, one
+already tagged "Job fair", added "Job fair" to the other two; "JOB FAIR" removed it from the one
+of two selected that had it; the Tags filter counts followed.
+
 ## Manual steps in Supabase (do these in order)
 
 You need: a terminal with Node 22 or newer (the Supabase CLI runs through `npx`; the
