@@ -355,6 +355,7 @@
   }
   function resetData() {
     apps = []; appById = {}; selectedId = null; filters = emptyFilters(); shown = SHOW_STEP; lastLoaded = null; picked = Object.create(null);
+    filtersRestored = false; keptNote = false; keptSig = ""; sort = { key: "date", dir: "desc" }; $("sort").value = "date:desc";
     fresh.base = fresh.statusBase = fresh.enteredBase = null; fresh.newCount = fresh.changedCount = 0; showFresh();
     $("rows").innerHTML = ""; $("pipeline").innerHTML = ""; $("meta").textContent = "Loading…"; $("showArchived").checked = false; $("leadOnly").checked = false;
     // The next sign-in may be a different role: every page drops what it cached.
@@ -638,6 +639,7 @@
     $("exportBtn").disabled = !apps.length;
     $("skel").hidden = true;
     if (currentPage === "applications") $("meta").textContent = appsMeta();
+    if (!filtersRestored) { filtersRestored = true; restoreFilters(); }
     buildFilterOptions();
     render();
     updateMeta();
@@ -870,6 +872,57 @@
     $("h-tag").hidden = $("f-tag").hidden = !tags.length;
     checkList($("f-tag"), tags.slice(0, 30), filters.tags);
   }
+  // Remember my filters (2026-12-04): the filter rail, stage chips and sort are kept in this
+  // browser per user (localStorage "rr.filters.<user id>") and put back at the next sign-in or
+  // reload. The search box is not kept, since it can hold an applicant's name, email or phone;
+  // the rest are positions, sources, Sent to names, tags, dates and switches. A value that is no
+  // longer in the list (a position nobody applies to any more) is dropped rather than left
+  // filtering out everything. Clear filters clears what is kept too.
+  var filtersRestored = false, keptNote = false, keptSig = "";
+  var FILTER_SETS = ["forms", "locs", "pos", "src", "sent", "tags", "stages"];
+  var FILTER_FLAGS = ["resumeOnly", "dupOnly", "leadOnly", "waitOnly", "followOnly", "showArchived"];
+  function filtersKey() { return session && session.user ? "rr.filters." + session.user.id : null; }
+  function saveFilters() {
+    var key = filtersKey(); if (!key || !filtersRestored) return;
+    var out = { v: 1, from: filters.from || "", to: filters.to || "", sort: sort.key + ":" + sort.dir };
+    FILTER_SETS.forEach(function (k) { out[k] = Object.keys(filters[k]); });
+    FILTER_FLAGS.forEach(function (k) { if (filters[k]) out[k] = true; });
+    var sig = JSON.stringify(out);
+    if (keptNote && !keptSig) keptSig = sig;
+    if (keptNote && sig !== keptSig) keptNote = false;   // the user changed something: the hint goes
+    try { localStorage.setItem(key, sig); } catch (e) { /* not remembered: private mode or full */ }
+  }
+  function restoreFilters() {
+    var key = filtersKey(), saved = null; if (!key) return;
+    try { saved = JSON.parse(localStorage.getItem(key) || "null"); } catch (e) { saved = null; }
+    if (!saved || saved.v !== 1) { syncFilterInputs(); return; }
+    // What each list offers now; a kept value outside it is dropped.
+    var offered = {
+      forms: uniqCounts("form"), locs: uniqCounts("location"), pos: uniqCounts("positionText").slice(0, 40), src: uniqCounts("source").slice(0, 25),
+      sent: uniqCounts("assignedTo").slice(0, 30), tags: staff ? tagCounts().slice(0, 30) : [],
+      stages: stages.map(function (st) { return { v: String(st.id) }; })
+    };
+    FILTER_SETS.forEach(function (k) {
+      var ok = Object.create(null); offered[k].forEach(function (it) { ok[it.v] = true; });
+      filters[k] = {};
+      (Array.isArray(saved[k]) ? saved[k] : []).forEach(function (v) { if (ok[v]) filters[k][k === "stages" ? +v : v] = true; });
+    });
+    FILTER_FLAGS.forEach(function (k) { filters[k] = !!saved[k] && (k !== "followOnly" || staff); });
+    if (filters.showArchived && archiveId === null) filters.showArchived = false;
+    var day = /^\d{4}-\d{2}-\d{2}$/;
+    filters.from = day.test(saved.from || "") ? saved.from : ""; filters.to = day.test(saved.to || "") ? saved.to : "";
+    syncFilterInputs();
+    keptNote = !!(filters.from || filters.to) || FILTER_FLAGS.some(function (k) { return filters[k]; }) || FILTER_SETS.some(function (k) { return hasAny(filters[k]); });
+    var opt = typeof saved.sort === "string" ? document.querySelector('#sort option[value="' + saved.sort.replace(/[^a-z:]/g, "") + '"]') : null;
+    if (opt && !opt.disabled) { $("sort").value = opt.value; var p = opt.value.split(":"); sort = { key: p[0], dir: p[1] }; }
+    keptSig = "";   // set by the first save after the restore
+  }
+  // The boxes outside the option lists follow `filters` (after a restore, or a sign-in as
+  // someone else in the same tab).
+  function syncFilterInputs() {
+    $("q").value = filters.q || ""; $("from").value = filters.from || ""; $("to").value = filters.to || "";
+    FILTER_FLAGS.forEach(function (k) { $(k).checked = !!filters[k]; });
+  }
   function tagCounts() {
     var m = Object.create(null);
     apps.forEach(function (a) { (a.tags || []).forEach(function (t) { m[t] = (m[t] || 0) + 1; }); });
@@ -1067,6 +1120,7 @@
     if (w) w.location.href = res.data.signedUrl; else window.location.href = res.data.signedUrl;
   }
   function render() {
+    saveFilters();
     var rows = sortRows(applyFilters());
     listOrder = rows.map(function (a) { return a.id; });
     updateNav();
@@ -1087,6 +1141,12 @@
     var count = $("count"); count.textContent = "";
     if (apps.length) {
       count.appendChild(document.createTextNode(filtered ? rows.length.toLocaleString() + " of " + base.toLocaleString() + " applications match" : rows.length.toLocaleString() + " applications"));
+      if (keptNote) {
+        count.appendChild(document.createTextNode(" · filters kept from your last visit "));
+        var clr = el("button", "link", "Clear"); clr.type = "button";
+        clr.addEventListener("click", function () { $("clearBtn").click(); });
+        count.appendChild(clr);
+      }
       if (hiddenMatches) {
         count.appendChild(document.createTextNode(" · " + hiddenMatches.toLocaleString() + " archived hidden "));
         var showBtn = el("button", "link", "Show");
