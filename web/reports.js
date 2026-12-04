@@ -33,16 +33,38 @@
   var OUTCOME_ERA = { key: "since_reasons", label: "Outcomes", def: "true",
     options: [{ value: "true", label: "Since reasons began (Dec 4, 2026)" }, { value: "", label: "All, including earlier ones" }] };
 
+  // ---------- Date range (2026-12-04) ----------
+  // One From / To range for the whole page (Oregon dates, both ends included, kept while the page
+  // is open). Each report says which date it filters on: `test(row, from, to)` drops rows on the
+  // page, `after` filters the built table's rows instead of the view's, and a report with `rpc`
+  // asks the database function for the range (averages, medians and costs cannot be added up
+  // again from smaller pieces).
+  function dayIn(d, from, to) { d = d ? String(d).slice(0, 10) : ""; return !!d && (!from || d >= from) && (!to || d <= to); }
+  function onDay(key) { return function (r, from, to) { return dayIn(r[key], from, to); }; }
+  function monthEnd(m) { var y = +m.slice(0, 4), mo = +m.slice(5, 7); return y + "-" + String(mo).padStart(2, "0") + "-" + String(new Date(Date.UTC(y, mo, 0)).getUTCDate()).padStart(2, "0"); }
+  var DATES = {
+    applied: { basis: "when the application was submitted", test: onDay("applied_on") },
+    outcome: { basis: "when the application reached Not selected or Withdrawn", test: onDay("outcome_on") },
+    entered: { basis: "when the stay in a stage began" },
+    spend: { basis: "whole spend periods that overlap the range, divided by the applicants inside those periods; the all-time columns become applicants submitted in the range" },
+    spendMonth: { basis: "the month each spend period starts in (whole months that overlap the range)", test: function (r, from, to) { var m = String(r.month || "").slice(0, 10); return !!m && (!to || m <= to) && (!from || monthEnd(m) >= from); } },
+    offered: { basis: "when the offer was made" },
+    opening: { basis: "openings that were open at any time in the range", test: function (r, from, to) { return (!to || String(r.opened_at) <= to) && (!from || String(r.closed_at || RR.oregonYmd(new Date())) >= from); } },
+    run: { basis: "when the market check ran", test: function (r, from, to) { return dayIn(RR.oregonYmd(new Date(r.ran_at)), from, to); } },
+    runBuilt: { basis: "when the market check ran (the change since the last run still compares with the run before, even outside the range)", after: true, test: onDay("ran") }
+  };
+  var range = { from: "", to: "" };
+
   // Column: { key, label, num (right-align, number format), bar (draw a bar relative to the max), fmt(value, row) }
   // A report with `pre` gets menus above the table that narrow the view's rows before `build`
   // (so totals and shares follow the choice); `prep` adds derived fields first. Each pre entry is
   // { key, label, all, fmt?, desc? } with a menu of the values seen, or { key, label, def,
   // options: [{ value, label }] } for a fixed menu ("" = no narrowing).
   var REPORTS = [
-    { key: "source-stage", who: "ads", title: "Applications by source and stage", view: "report_applications_by_source_stage",
+    { key: "source-stage", who: "ads", title: "Applications by source and stage", view: "report_applications_by_source_stage", dates: DATES.applied,
       desc: "Where applicants heard about the job (as answered on the form) against the stage each is in now. Counts applications, not people: someone who applied twice counts twice.",
       build: function (rows) { return pivot(rows, "source", "stage_name", "applications", { allCols: stageNames(false), rowLabel: "Source", totalBar: true, desc: true }); } },
-    { key: "time-in-stage", title: "Time in stage", view: "report_time_in_stage", order: "sort_order",
+    { key: "time-in-stage", title: "Time in stage", view: "report_time_in_stage", order: "sort_order", rpc: "report_time_in_stage_between", dates: DATES.entered,
       desc: "How long applications stay in each stage: those that have moved on (average and median days) and those in it now. Stays that ended on or before October 27, 2026, the evening the statuses already in hand were brought across from the previous log, measure the wait for the tracker rather than review, so they are counted under “Carried over” and left out of the averages.",
       columns: [
         { key: "stage_name", label: "Stage" },
@@ -53,16 +75,16 @@
         { key: "avg_days_so_far", label: "Avg days so far", num: true },
         { key: "carried_over", label: "Carried over (Oct 27)", num: true }
       ] },
-    { key: "spend", who: "spend", title: "Spend by channel by month", view: "report_spend_by_channel_month",
+    { key: "spend", who: "spend", title: "Spend by channel by month", view: "report_spend_by_channel_month", dates: DATES.spendMonth,
       desc: "Hand-entered spend per channel, by the month each period starts in. Enter figures on the Positions page under each posting.", empty: "No spend has been entered yet. Enter figures on the Positions page under each posting.",
       build: function (rows) { rows.forEach(function (r) { r.channel_label = CHANNEL_LABEL[r.channel] || r.channel; r.month_label = monthLabel(r.month); }); return pivot(rows, "month_label", "channel_label", "spend", { rowLabel: "Month", money: true, totalBar: true, sortRowsBy: "month", desc: true, rowSortKey: function (r) { return r.month; } }); } },
-    { key: "funnel-position", who: "ads", title: "Funnel by position", view: "report_position_funnel",
+    { key: "funnel-position", who: "ads", title: "Funnel by position", view: "report_position_funnel", dates: DATES.applied,
       desc: "How many applications per position reached each stage (someone interviewed and then not selected still counts as interviewed). Rows with no position are applications nothing matched.",
       build: function (rows) { rows.forEach(function (r) { r.pos_label = (r.position_title || "(no matched position)") + " · " + r.location + (r.position_status && r.position_status !== "open" ? " (" + STATUS_LABEL[r.position_status] + ")" : ""); }); return pivot(rows, "pos_label", "stage_name", "applications", { allCols: stageNames(true), rowLabel: "Position", noTotal: true, barCol: "first", sortRowsBy: "first", desc: true }); } },
-    { key: "funnel-source", who: "ads", title: "Funnel by source", view: "report_position_funnel",
+    { key: "funnel-source", who: "ads", title: "Funnel by source", view: "report_position_funnel", dates: DATES.applied,
       desc: "Source quality: of the applicants from each source, how many reached each stage. A share is shown only when at least " + MIN_PCT_BASE + " applications came from the source; with fewer it would swing on one person. Counts applications, not people: someone who applied twice counts twice.",
       build: function (rows) { var t = pivot(rows, "source", "stage_name", "applications", { allCols: stageNames(true), rowLabel: "Source", noTotal: true, barCol: "first", sortRowsBy: "first", desc: true, pct: true, minPctBase: MIN_PCT_BASE }); t.note = "Shares are of the source's applications in the first column, and are left out for sources with fewer than " + MIN_PCT_BASE + "."; return t; } },
-    { key: "cost", who: "spend", title: "Cost per applicant and per hire by channel", view: "report_cost_by_channel",
+    { key: "cost", who: "spend", title: "Cost per applicant and per hire by channel", view: "report_cost_by_channel", rpc: "report_cost_by_channel_between", dates: DATES.spend,
       desc: "Total entered spend per channel, divided by the applicants whose source maps to that channel and who applied inside one of its spend periods, and by the hires among them. Applicants and hires outside every spend period are counted in the all-time columns but not in the cost, so a month with no spend entered does not make the others look cheaper. Channels with no spend entered show no cost; the source is what the applicant ticked on the form.",
       columns: [
         { key: "channel", label: "Channel", fmt: function (v) { return CHANNEL_LABEL[v] || v; } },
@@ -78,7 +100,7 @@
         { key: "views", label: "Views (entered)", num: true },
         { key: "reported_applies", label: "Applies (entered)", num: true }
       ] },
-    { key: "offers", title: "Offer acceptance", view: "report_offer_acceptance",
+    { key: "offers", title: "Offer acceptance", view: "report_offer_acceptance", rpc: "report_offer_acceptance_between", dates: DATES.offered,
       desc: "Offers recorded per position and their outcomes. Acceptance rate is accepted over accepted plus declined. No wages are stored.", empty: "No offers have been recorded yet, so there is nothing to report. Acceptance only shows once offers are logged in the tracker.",
       columns: [
         { key: "position_title", label: "Position", fmt: function (v, r) { return (v || "(no position)") + (r.location ? " · " + r.location : ""); } },
@@ -91,15 +113,15 @@
         { key: "avg_days_to_respond", label: "Avg days to respond", num: true },
         { key: "last_offer", label: "Last offer", fmt: function (v) { return v ? RR.fmtDay(v) : ""; } }
       ] },
-    { key: "outcome-reasons", title: "Outcome reasons", view: "report_outcome_reasons", prep: prepOutcomes,
-      pre: [OUTCOME_ERA, { key: "month", label: "Month", all: "All months", fmt: monthLabel, desc: true }, { key: "location", label: "Location", all: "All locations" }, { key: "pos_label", label: "Position", all: "All positions" }],
-      desc: "Why applications ended without a hire: the reason staff picked for each application now in Not selected or Withdrawn, our decision or the applicant's. The reason is optional, so “Not recorded” counts outcomes with none. Month is when the application reached its outcome.",
+    { key: "outcome-reasons", title: "Outcome reasons", view: "report_outcome_reasons", prep: prepOutcomes, dates: DATES.outcome,
+      pre: [OUTCOME_ERA, { key: "location", label: "Location", all: "All locations" }, { key: "pos_label", label: "Position", all: "All positions" }],
+      desc: "Why applications ended without a hire: the reason staff picked for each application now in Not selected or Withdrawn, our decision or the applicant's. The reason is optional, so “Not recorded” counts outcomes with none. The dates above pick outcomes by when the application reached them.",
       build: buildOutcomeReasons },
-    { key: "outcome-positions", title: "Outcome reasons by position", view: "report_outcome_reasons", prep: prepOutcomes,
-      pre: [OUTCOME_ERA, { key: "month", label: "Month", all: "All months", fmt: monthLabel, desc: true }, { key: "location", label: "Location", all: "All locations" }],
+    { key: "outcome-positions", title: "Outcome reasons by position", view: "report_outcome_reasons", prep: prepOutcomes, dates: DATES.outcome,
+      pre: [OUTCOME_ERA, { key: "location", label: "Location", all: "All locations" }],
       desc: "For each position, how many applications ended without a hire, split into our decision, the applicant's decision and not recorded, with the most common reason.",
       build: buildOutcomePositions },
-    { key: "time-to-fill", title: "Time to fill per opening", view: "report_time_to_fill",
+    { key: "time-to-fill", title: "Time to fill per opening", view: "report_time_to_fill", dates: DATES.opening,
       desc: "One line per opening: a position that closes and reopens next season gets a new line. Applicants applied from the day it opened until it next opened; hires are those of them who reached Hired, whenever that was. Correct opening dates on the Positions page.",
       columns: [
         { key: "title", label: "Position", fmt: function (v, r) { return v + " · " + r.location; } },
@@ -114,13 +136,13 @@
       ],
       note: function (rows) { return rows.some(function (r) { return r.opened_at < RECORDS_START; }) ? "* Opened before records start (October 1, 2026): applicants from before then are not in the tracker, so its applicant count is short and its days run from a date the tracker did not see." : ""; },
       sort: function (a, b) { return String(b.opened_at).localeCompare(String(a.opened_at)) || a.title.localeCompare(b.title) || a.location.localeCompare(b.location); } },
-    { key: "market-history", title: "Market history, run to run", load: loadMarketRuns, filter: { key: "pos_label", label: "Position", all: "All positions" },
+    { key: "market-history", title: "Market history, run to run", load: loadMarketRuns, dates: DATES.runBuilt, filter: { key: "pos_label", label: "Position", all: "All positions" },
       desc: "Every finished market check, newest first within each position: what other employers advertise for the role (median start and top; for runs since December 3, 2026 only employers with alike jobs), what Rexius advertised at the time, and the change in others' top since the position's previous run in the same pay unit. A sample from web search results, never a complete count; the change from run to run is the signal.",
       build: buildMarketRuns },
-    { key: "market-seasons", title: "Market history by season", load: loadMarketRuns,
+    { key: "market-seasons", title: "Market history by season", load: loadMarketRuns, dates: DATES.run,
       desc: "One line per position, one column per season (winter is December to February), from the last finished market check in each season: others' median start and top, and the verdict when it flags. Seasons with no run are blank.",
       build: buildMarketSeasons },
-    { key: "seasonality", title: "Seasonality", view: "report_seasonality",
+    { key: "seasonality", title: "Seasonality", view: "report_seasonality", dates: DATES.applied,
       desc: "Applications per month by location. Records start October 1, 2026, so there is no spring yet: until a full year is in, compare a month with the same month a year later rather than with the months around it.",
       build: function (rows) { rows.forEach(function (r) { r.month_label = monthLabel(r.month); }); return pivot(rows, "month_label", "location", "applications", { rowLabel: "Month", totalBar: true, rowSortKey: function (r) { return r.month; }, desc: true }); } }
   ];
@@ -185,15 +207,21 @@
     var cutoff = document.querySelector("#reportBody .report-head .hint"); if (cutoff) cutoff.hidden = !!rep.load;
     $("reportCsv").disabled = true; $("reportNote").textContent = "";
     var box = $("reportTable"); box.innerHTML = ""; box.appendChild(el("div", "skel", "Loading…"));
-    var r = rep.load ? await rep.load() : await fetchReport(rep);
+    var from = range.from || null, to = range.to || null, ranged = !!(from || to), d = rep.dates;
+    $("reportDateBasis").textContent = d ? "Dates pick " + d.basis + "." : "";
+    var r = rep.load ? await rep.load() : rep.rpc ? await sb.rpc(rep.rpc, { p_from: from, p_to: to }) : await fetchReport(rep);
     if (current !== key) return;
     if (r.error) { box.innerHTML = ""; box.appendChild(el("div", "empty", "Could not load the report: " + RR.errText(r.error))); return; }
     var rows = r.data || [];
+    if (rep.rpc && rep.order) rows = rows.slice().sort(function (a, b) { return a[rep.order] - b[rep.order]; });
+    if (ranged && d && d.test && !d.after) rows = rows.filter(function (x) { return d.test(x, from, to); });
     if (rep.prep) rows = rep.prep(rows);
     if (rep.pre) { openPre(rep, key, rows, box); return; }
     var table = rep.build ? rep.build(rows.map(function (x) { return Object.assign({}, x); })) : { columns: rep.columns, rows: rep.sort ? rows.slice().sort(rep.sort) : rows.slice() };
     if (table.note == null && rep.note) table.note = typeof rep.note === "function" ? rep.note(table.rows) : rep.note;
     if (table.empty == null && rep.empty) table.empty = rep.empty;
+    if (ranged && d && d.test && d.after) table.rows = table.rows.filter(function (x) { return d.test(x, from, to); });
+    if (ranged) table.empty = "Nothing in this date range.";
     box.innerHTML = "";
     if (!table.rows.length) { lastTable = table; box.appendChild(el("div", "empty", table.empty || "Nothing to report yet.")); return; }
     if (rep.filter) {
@@ -255,7 +283,7 @@
       lastTable = table;
       holder.innerHTML = "";
       $("reportNote").textContent = table.rows.length ? (table.note || "") : "";
-      if (!table.rows.length) { $("reportCsv").disabled = true; holder.appendChild(el("div", "empty", rows.length ? "Nothing matches these choices." : (table.empty || "Nothing to report yet."))); return; }
+      if (!table.rows.length) { $("reportCsv").disabled = true; holder.appendChild(el("div", "empty", rows.length ? "Nothing matches these choices." : (range.from || range.to ? "Nothing in this date range." : (table.empty || "Nothing to report yet.")))); return; }
       holder.appendChild(renderTable(table));
       $("reportCsv").disabled = false;
     }
@@ -526,4 +554,24 @@
     RR.downloadCsv("rexius-report-" + rep.key, head, rows);
   }
   $("reportCsv").addEventListener("click", exportCsv);
+
+  // Presets fill From and To; typing a date switches the menu to "Custom dates".
+  function addDays(ymdStr, n) { var t = new Date(ymdStr + "T12:00:00Z"); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10); }
+  function presetRange(v) {
+    var today = RR.oregonYmd(new Date()), y = today.slice(0, 4), m = +today.slice(5, 7);
+    if (v === "30") return { from: addDays(today, -29), to: today };
+    if (v === "90") return { from: addDays(today, -89), to: today };
+    if (v === "month") return { from: today.slice(0, 8) + "01", to: today };
+    if (v === "last-month") { var lm = m === 1 ? (+y - 1) + "-12" : y + "-" + String(m - 1).padStart(2, "0"); return { from: lm + "-01", to: monthEnd(lm + "-01") }; }
+    if (v === "year") return { from: y + "-01-01", to: today };
+    return { from: "", to: "" };
+  }
+  function setRange(from, to) {
+    if (from && to && from > to) { var t = from; from = to; to = t; }
+    range = { from: from || "", to: to || "" };
+    $("reportFrom").value = range.from; $("reportTo").value = range.to;
+    if (current && document.body.dataset.page === "reports") open(current);
+  }
+  $("reportPreset").addEventListener("change", function () { if ($("reportPreset").value === "custom") return; var p = presetRange($("reportPreset").value); setRange(p.from, p.to); });
+  ["reportFrom", "reportTo"].forEach(function (id) { $(id).addEventListener("change", function () { $("reportPreset").value = ($("reportFrom").value || $("reportTo").value) ? "custom" : "all"; setRange($("reportFrom").value, $("reportTo").value); }); });
 })();
