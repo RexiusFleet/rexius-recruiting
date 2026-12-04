@@ -2345,6 +2345,39 @@ managers or anyone without a profile), over the reasons staff pick in the drawer
   `since_reasons` rule and Oregon month, admin and HR see it, advertiser, manager and no profile
   get nothing, no personal columns); the report-view count check is now nine.
 
+## What the honest report figures changed
+
+Migration `20261204000400_report_honest_figures.sql`, `supabase/seed.sql` and `web/`
+(2026-12-04, branch `claude/reports-honest-figures`). Apply the migration with
+`npm run db:migrate` before the `web/` change merges; no function to deploy.
+
+A pass over the Reports page against the hosted data, fixing figures that said more than the data
+could:
+
+- **Time in stage** (view): on the evening of 2026-10-27 the statuses of the applications
+  already in hand were brought across from the previous log in one sitting (130 moves in nine
+  minutes, 98 of them to Not selected). Those stays measured the wait for the tracker, not
+  review, and they were most of the completed stays. A stay that ended on or before 2026-10-27
+  (Oregon) is now counted in a new column, **Carried over (Oct 27)**, and left out of the average
+  and median.
+- **Cost per applicant and per hire** (view): spend is now divided by the applicants and hires
+  whose application date (Oregon) falls inside one of that channel's spend periods, shown as
+  **Applicants / Hires in spend periods**; the all-time counts stay as their own columns. Before,
+  all spend ever entered was divided by every applicant ever recorded, so spend for a month
+  before records start, or a month with no spend entered, skewed the figure. The local seed's
+  spend period is now the last 30 days so the seeded applications fall inside it.
+- **Time to fill**: an opening that opened before records start (2026-10-01) is marked with an
+  asterisk and a note: its applicant count is short.
+- **Funnel by source**: a share is shown only for a source with at least 10 applications.
+- **Seasonality**: the description no longer says spring is the peak; with records from October
+  only, it says to compare a month with the same month a year later.
+- **Applications by source and stage** and **Funnel by source** say they count applications, not
+  people (170 applications from 161 people on 2026-12-04).
+- **Spend** and **Offer acceptance** say why they are empty (no spend entered, no offers
+  recorded yet) instead of "Nothing to report yet".
+- `scripts/test-policies.sql`: five new checks (carried-over stays, averaged stays, cost inside
+  and outside the spend periods, cost still hidden from HR).
+
 ## Manual steps in Supabase (do these in order)
 
 You need: a terminal with Node 22 or newer (the Supabase CLI runs through `npx`; the

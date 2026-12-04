@@ -23,6 +23,11 @@
   // Outcome reasons (2026-12-04): reasons could be picked from December 4, 2026, so outcomes
   // before then are left out by default; with them in, "Not recorded" would mostly measure the
   // date the box appeared, not whether staff use it.
+  // Records start 2026-10-01 (Oregon); anything that began earlier is only partly in the tracker.
+  var RECORDS_START = "2026-10-01";
+  // A source with fewer applications than this gets counts but no shares in the source funnel.
+  var MIN_PCT_BASE = 10;
+
   var SIDE_LABEL = { rexius: "Our decision", applicant: "Applicant's decision", none: "Not recorded" };
   var SIDE_ORDER = { rexius: 1, applicant: 2, none: 3 };
   var OUTCOME_ERA = { key: "since_reasons", label: "Outcomes", def: "true",
@@ -35,43 +40,46 @@
   // options: [{ value, label }] } for a fixed menu ("" = no narrowing).
   var REPORTS = [
     { key: "source-stage", who: "ads", title: "Applications by source and stage", view: "report_applications_by_source_stage",
-      desc: "Where applicants heard about the job (as answered on the form) against the stage each is in now.",
+      desc: "Where applicants heard about the job (as answered on the form) against the stage each is in now. Counts applications, not people: someone who applied twice counts twice.",
       build: function (rows) { return pivot(rows, "source", "stage_name", "applications", { allCols: stageNames(false), rowLabel: "Source", totalBar: true, desc: true }); } },
     { key: "time-in-stage", title: "Time in stage", view: "report_time_in_stage", order: "sort_order",
-      desc: "How long applications stay in each stage: those that have moved on (average and median days) and those in it now.",
+      desc: "How long applications stay in each stage: those that have moved on (average and median days) and those in it now. Stays that ended on or before October 27, 2026, the evening the statuses already in hand were brought across from the previous log, measure the wait for the tracker rather than review, so they are counted under “Carried over” and left out of the averages.",
       columns: [
         { key: "stage_name", label: "Stage" },
         { key: "completed_visits", label: "Moved on", num: true },
         { key: "avg_days", label: "Avg days", num: true, bar: true },
         { key: "median_days", label: "Median days", num: true },
         { key: "currently_in_stage", label: "In it now", num: true },
-        { key: "avg_days_so_far", label: "Avg days so far", num: true }
+        { key: "avg_days_so_far", label: "Avg days so far", num: true },
+        { key: "carried_over", label: "Carried over (Oct 27)", num: true }
       ] },
     { key: "spend", who: "spend", title: "Spend by channel by month", view: "report_spend_by_channel_month",
-      desc: "Hand-entered spend per channel, by the month each period starts in. Enter figures on the Positions page under each posting.",
+      desc: "Hand-entered spend per channel, by the month each period starts in. Enter figures on the Positions page under each posting.", empty: "No spend has been entered yet. Enter figures on the Positions page under each posting.",
       build: function (rows) { rows.forEach(function (r) { r.channel_label = CHANNEL_LABEL[r.channel] || r.channel; r.month_label = monthLabel(r.month); }); return pivot(rows, "month_label", "channel_label", "spend", { rowLabel: "Month", money: true, totalBar: true, sortRowsBy: "month", desc: true, rowSortKey: function (r) { return r.month; } }); } },
     { key: "funnel-position", who: "ads", title: "Funnel by position", view: "report_position_funnel",
       desc: "How many applications per position reached each stage (someone interviewed and then not selected still counts as interviewed). Rows with no position are applications nothing matched.",
       build: function (rows) { rows.forEach(function (r) { r.pos_label = (r.position_title || "(no matched position)") + " · " + r.location + (r.position_status && r.position_status !== "open" ? " (" + STATUS_LABEL[r.position_status] + ")" : ""); }); return pivot(rows, "pos_label", "stage_name", "applications", { allCols: stageNames(true), rowLabel: "Position", noTotal: true, barCol: "first", sortRowsBy: "first", desc: true }); } },
     { key: "funnel-source", who: "ads", title: "Funnel by source", view: "report_position_funnel",
-      desc: "Source quality: of the applicants from each source, how many reached each stage.",
-      build: function (rows) { return pivot(rows, "source", "stage_name", "applications", { allCols: stageNames(true), rowLabel: "Source", noTotal: true, barCol: "first", sortRowsBy: "first", desc: true, pct: true }); } },
+      desc: "Source quality: of the applicants from each source, how many reached each stage. A share is shown only when at least " + MIN_PCT_BASE + " applications came from the source; with fewer it would swing on one person. Counts applications, not people: someone who applied twice counts twice.",
+      build: function (rows) { var t = pivot(rows, "source", "stage_name", "applications", { allCols: stageNames(true), rowLabel: "Source", noTotal: true, barCol: "first", sortRowsBy: "first", desc: true, pct: true, minPctBase: MIN_PCT_BASE }); t.note = "Shares are of the source's applications in the first column, and are left out for sources with fewer than " + MIN_PCT_BASE + "."; return t; } },
     { key: "cost", who: "spend", title: "Cost per applicant and per hire by channel", view: "report_cost_by_channel",
-      desc: "Total entered spend per channel divided by the applicants whose source maps to that channel, and by the hires among them. Channels with no spend entered show no cost.",
+      desc: "Total entered spend per channel, divided by the applicants whose source maps to that channel and who applied inside one of its spend periods, and by the hires among them. Applicants and hires outside every spend period are counted in the all-time columns but not in the cost, so a month with no spend entered does not make the others look cheaper. Channels with no spend entered show no cost; the source is what the applicant ticked on the form.",
       columns: [
         { key: "channel", label: "Channel", fmt: function (v) { return CHANNEL_LABEL[v] || v; } },
         { key: "spend", label: "Spend", num: true, money: true, bar: true },
         { key: "first_period", label: "From", fmt: function (v) { return v ? RR.fmtDay(v) : ""; } },
         { key: "last_period", label: "To", fmt: function (v) { return v ? RR.fmtDay(v) : ""; } },
-        { key: "applicants", label: "Applicants", num: true },
-        { key: "hires", label: "Hires", num: true },
+        { key: "applicants_in_periods", label: "Applicants in spend periods", num: true },
+        { key: "hires_in_periods", label: "Hires in spend periods", num: true },
         { key: "cost_per_applicant", label: "Per applicant", num: true, money: true },
         { key: "cost_per_hire", label: "Per hire", num: true, money: true },
+        { key: "applicants", label: "Applicants (all time)", num: true },
+        { key: "hires", label: "Hires (all time)", num: true },
         { key: "views", label: "Views (entered)", num: true },
         { key: "reported_applies", label: "Applies (entered)", num: true }
       ] },
     { key: "offers", title: "Offer acceptance", view: "report_offer_acceptance",
-      desc: "Offers recorded per position and their outcomes. Acceptance rate is accepted over accepted plus declined. No wages are stored.",
+      desc: "Offers recorded per position and their outcomes. Acceptance rate is accepted over accepted plus declined. No wages are stored.", empty: "No offers have been recorded yet, so there is nothing to report. Acceptance only shows once offers are logged in the tracker.",
       columns: [
         { key: "position_title", label: "Position", fmt: function (v, r) { return (v || "(no position)") + (r.location ? " · " + r.location : ""); } },
         { key: "offers", label: "Offers", num: true, bar: true },
@@ -95,7 +103,7 @@
       desc: "One line per opening: a position that closes and reopens next season gets a new line. Applicants applied from the day it opened until it next opened; hires are those of them who reached Hired, whenever that was. Correct opening dates on the Positions page.",
       columns: [
         { key: "title", label: "Position", fmt: function (v, r) { return v + " · " + r.location; } },
-        { key: "opened_at", label: "Opened", fmt: function (v) { return v ? RR.fmtDay(v) : ""; } },
+        { key: "opened_at", label: "Opened", fmt: function (v) { return v ? RR.fmtDay(v) + (v < RECORDS_START ? " *" : "") : ""; } },
         { key: "closed_at", label: "Closed", fmt: function (v) { return v ? RR.fmtDay(v) : "Open now"; } },
         { key: "applicants", label: "Applicants", num: true },
         { key: "hires", label: "Hires", num: true },
@@ -104,6 +112,7 @@
         { key: "days_open_so_far", label: "Open so far (days)", num: true },
         { key: "note", label: "Note" }
       ],
+      note: function (rows) { return rows.some(function (r) { return r.opened_at < RECORDS_START; }) ? "* Opened before records start (October 1, 2026): applicants from before then are not in the tracker, so its applicant count is short and its days run from a date the tracker did not see." : ""; },
       sort: function (a, b) { return String(b.opened_at).localeCompare(String(a.opened_at)) || a.title.localeCompare(b.title) || a.location.localeCompare(b.location); } },
     { key: "market-history", title: "Market history, run to run", load: loadMarketRuns, filter: { key: "pos_label", label: "Position", all: "All positions" },
       desc: "Every finished market check, newest first within each position: what other employers advertise for the role (median start and top; for runs since December 3, 2026 only employers with alike jobs), what Rexius advertised at the time, and the change in others' top since the position's previous run in the same pay unit. A sample from web search results, never a complete count; the change from run to run is the signal.",
@@ -112,7 +121,7 @@
       desc: "One line per position, one column per season (winter is December to February), from the last finished market check in each season: others' median start and top, and the verdict when it flags. Seasons with no run are blank.",
       build: buildMarketSeasons },
     { key: "seasonality", title: "Seasonality", view: "report_seasonality",
-      desc: "Applications per month by location. Spring is the peak; use it to time postings.",
+      desc: "Applications per month by location. Records start October 1, 2026, so there is no spring yet: until a full year is in, compare a month with the same month a year later rather than with the months around it.",
       build: function (rows) { rows.forEach(function (r) { r.month_label = monthLabel(r.month); }); return pivot(rows, "month_label", "location", "applications", { rowLabel: "Month", totalBar: true, rowSortKey: function (r) { return r.month; }, desc: true }); } }
   ];
 
@@ -183,6 +192,8 @@
     if (rep.prep) rows = rep.prep(rows);
     if (rep.pre) { openPre(rep, key, rows, box); return; }
     var table = rep.build ? rep.build(rows.map(function (x) { return Object.assign({}, x); })) : { columns: rep.columns, rows: rep.sort ? rows.slice().sort(rep.sort) : rows.slice() };
+    if (table.note == null && rep.note) table.note = typeof rep.note === "function" ? rep.note(table.rows) : rep.note;
+    if (table.empty == null && rep.empty) table.empty = rep.empty;
     box.innerHTML = "";
     if (!table.rows.length) { lastTable = table; box.appendChild(el("div", "empty", table.empty || "Nothing to report yet.")); return; }
     if (rep.filter) {
@@ -467,7 +478,7 @@
     colKeys.forEach(function (ck, i) {
       var c = { key: ck, label: ck, num: true, money: !!o.money };
       if (o.barCol === "first" && i === 0) c.bar = true;
-      if (o.pct && i > 0) c.fmt = function (v, r) { var base = r[first] || 0; return fmtNum(v, o.money) + (base && v != null ? " (" + Math.round(100 * v / base) + "%)" : ""); };
+      if (o.pct && i > 0) c.fmt = function (v, r) { var base = r[first] || 0; return fmtNum(v, o.money) + (base && v != null && base >= (o.minPctBase || 1) ? " (" + Math.round(100 * v / base) + "%)" : ""); };
       columns.push(c);
     });
     if (!o.noTotal) columns.push({ key: "_total", label: "Total", num: true, money: !!o.money, bar: !!o.totalBar });

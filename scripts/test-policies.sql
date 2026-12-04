@@ -1921,3 +1921,38 @@ select pg_temp.check('outcome report: no name, email, note or answer column',
   not exists (select 1 from information_schema.columns where table_schema = 'recruiting' and table_name = 'report_outcome_reasons'
               and column_name in ('name', 'email', 'phone', 'notes', 'answers', 'application_id')));
 rollback;
+
+-- ----- Honest report figures (20261204000400) ------------------------------------------------
+-- Time in stage counts a stay that ended on or before 2026-10-27 (Oregon), when statuses were
+-- brought across from the previous log, in carried_over and not in the averages. Cost by channel
+-- divides spend by the applicants and hires submitted inside one of the channel's spend periods.
+begin;
+create temp table t_tis (stage_id smallint, completed_visits integer, carried_over integer) on commit drop;
+grant all on t_tis to authenticated;
+select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
+insert into t_tis select stage_id, completed_visits, carried_over from recruiting.report_time_in_stage;
+reset role;
+select set_config('request.jwt.claims', '', true);
+insert into recruiting.status_history (application_id, from_stage_id, to_stage_id, changed_at)
+  values (pg_temp.app(3), null, 1, timestamptz '2026-10-20 09:00-07'),
+         (pg_temp.app(3), 1, 2, timestamptz '2026-10-27 17:45-07'),
+         (pg_temp.app(3), 2, 3, timestamptz '2026-11-10 09:00-08');
+select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
+select pg_temp.check('time in stage: a stay that ended on 2026-10-27 is carried over, not averaged',
+  (select r.carried_over = t.carried_over + 1 from recruiting.report_time_in_stage r join t_tis t using (stage_id) where r.stage_id = 1));
+select pg_temp.check('time in stage: a stay that ended after go-live is averaged as before',
+  (select r.completed_visits = t.completed_visits + 1 and r.carried_over = t.carried_over from recruiting.report_time_in_stage r join t_tis t using (stage_id) where r.stage_id = 2));
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+select pg_temp.check('cost: both seeded Indeed applicants are inside the seeded spend period',
+  (select applicants_in_periods = 2 and cost_per_applicant = 120.00 from recruiting.report_cost_by_channel where channel = 'indeed'));
+reset role;
+select set_config('request.jwt.claims', '', true);
+update recruiting.channel_spend set period_start = (now() at time zone 'America/Los_Angeles')::date - 60,
+                                    period_end   = (now() at time zone 'America/Los_Angeles')::date - 31;
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+select pg_temp.check('cost: spend for a period with no applicants in it shows no cost, applicants stay all-time',
+  (select applicants = 2 and applicants_in_periods = 0 and cost_per_applicant is null and spend = 240.00 from recruiting.report_cost_by_channel where channel = 'indeed'));
+select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
+select pg_temp.check('cost: still empty for HR', (select count(*) from recruiting.report_cost_by_channel) = 0);
+rollback;
+
