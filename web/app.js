@@ -1083,6 +1083,10 @@
       return true;
     });
   }
+  // The "6 d" day counter beside the name in the list, for applications past their stage limit.
+  // Switched off 2026-12-04: it may get in the way for some of the people using the list. Set to
+  // true to bring it back. The "Needs attention" filter and the "Waiting longest" sort stay.
+  var SHOW_WAIT_BADGE = false;
   // Needs attention: an application still in an open stage (not hired, not a final outcome, not
   // archived) for longer than that stage's limit, counted in whole days since it entered the
   // stage (application_status.stage_since). Limits are by stage name, so an admin renaming a
@@ -1339,7 +1343,7 @@
       if (followDue(a)) { var fu = el("span", "follow", "Follow up"); fu.title = followText(a.followUp); fu.setAttribute("aria-label", followText(a.followUp)); tdN.appendChild(fu); }
       if (interviewSoon(a)) { var iv = el("span", "interview", "Interview " + interviewShort(a.interview.at)); iv.title = interviewText(a.interview); iv.setAttribute("aria-label", interviewText(a.interview)); tdN.appendChild(iv); }
       if (noAnswerTries(a)) { var na = el("span", "tries", noAnswerTries(a) + (noAnswerTries(a) === 1 ? " try" : " tries")); na.title = noAnswerText(a); na.setAttribute("aria-label", noAnswerText(a)); tdN.appendChild(na); }
-      if (overdue(a) != null) { var w = el("span", "wait", daysInStage(a) + " d"); w.title = "Needs attention: " + waitText(a); w.setAttribute("aria-label", "Needs attention, " + waitText(a)); tdN.appendChild(w); }
+      if (SHOW_WAIT_BADGE && overdue(a) != null) { var w = el("span", "wait", daysInStage(a) + " d"); w.title = "Needs attention: " + waitText(a); w.setAttribute("aria-label", "Needs attention, " + waitText(a)); tdN.appendChild(w); }
       tdN.appendChild(el("small", null, a.contactPurged ? "contact details removed" : (a.email || a.phone || "")));
       tr.appendChild(tdN);
       var tdD = el("td", "date", fmtDate(a.when)); tdD.title = fmtDateTime(a.when); tr.appendChild(tdD);

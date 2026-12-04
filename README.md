@@ -2159,6 +2159,11 @@ next stage, or back, clears the marker. For a paper application that is when it 
 The limits live in `WAIT_DAYS` in `web/app.js`; changing them is a one-line change. Nothing is
 sent, assigned or moved automatically.
 
+**Day counter switched off (2026-12-04, branch `claude/applications-hide-day-badge`):** the "N d"
+marker by the name is hidden for now, because it may get in the way for some of the people using
+the list. The **Needs attention** filter, its count and the **Waiting longest** sort are
+unchanged. To bring the marker back, set `SHOW_WAIT_BADGE = true` in `web/app.js`.
+
 Checked on the local stack on 2026-12-04: an application six days in Applied and one twelve
 days in Interview were marked and filtered, Waiting longest put them first, and moving one to
 Reviewed cleared its marker.
