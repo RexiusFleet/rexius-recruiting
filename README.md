@@ -2467,6 +2467,29 @@ without a reason, one with "Pay"), moved to Not selected with "Could not be reac
 moved with the reason, the third got it, the fourth kept "Pay"; a move to Withdrawn with "Took
 another job" set it; a move back to Applied hid the list and cleared the reason.
 
+## What the no-answer count created
+
+`web/` only (2026-12-04, branch `claude/applications-no-answer-count`); nothing to apply or
+deploy.
+
+For admin and HR the list now loads each application's contact log dates and kinds
+(`contacts(at, template_key)`, which only they can read) and counts the "Called, no answer"
+entries since the last other contact: any other entry (a call that got through, an email, a
+reply) starts the count again. An application in an open stage with one or more shows "1 try",
+"2 tries" beside the name, with the latest date in its tooltip. The filter rail has **No
+answer, 2+ tries** with a count, so HR can tick it, select all, and close them with the bulk
+bar's reason "Could not be reached". Once an application is closed (Not selected, Withdrawn,
+Hired) or archived, the badge and filter leave it alone. The CSV has a "Calls, no answer" column.
+The count updates when the drawer's contact log reloads, after either button.
+
+The drawer's "Log a contact" now saves a contact left at the time it filled in as the moment of
+saving, to the second, instead of the whole minute, so it sorts after a "Called, no answer"
+logged a few seconds earlier. A time someone changed is saved as typed.
+
+Checked on the local stack on 2026-12-04: two no-answer calls showed "2 tries" and the filter
+found that application only; a contact logged afterwards cleared another's "1 try"; moving the
+first to Not selected removed its badge and the filter count.
+
 ## Manual steps in Supabase (do these in order)
 
 You need: a terminal with Node 22 or newer (the Supabase CLI runs through `npx`; the
