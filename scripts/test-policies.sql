@@ -1956,3 +1956,63 @@ select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
 select pg_temp.check('cost: still empty for HR', (select count(*) from recruiting.report_cost_by_channel) = 0);
 rollback;
 
+
+-- ----- Report date ranges (20261204000500) ---------------------------------------------------
+-- The count views carry the Oregon day (applied_on, outcome_on) the page filters on; time in
+-- stage, cost and offers are functions of the range, with the same access as their views.
+begin;
+select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
+select pg_temp.check('ranges: source/stage still totals the seed with a day per row',
+  (select sum(applications) = 5 and count(*) filter (where applied_on is null) = 0 from recruiting.report_applications_by_source_stage));
+select pg_temp.check('ranges: seasonality applied_on sits inside its month',
+  not exists (select 1 from recruiting.report_seasonality where date_trunc('month', applied_on)::date <> month));
+select pg_temp.check('ranges: the funnel carries applied_on',
+  (select count(*) filter (where applied_on is null) = 0 from recruiting.report_position_funnel));
+select pg_temp.check('ranges: time in stage with no range equals the view',
+  (select array_agg(row(stage_id, completed_visits, currently_in_stage, carried_over)::text order by stage_id) from recruiting.report_time_in_stage_between(null, null))
+  = (select array_agg(row(stage_id, completed_visits, currently_in_stage, carried_over)::text order by stage_id) from recruiting.report_time_in_stage));
+select pg_temp.check('ranges: time in stage for a range in the future counts no stays',
+  (select coalesce(sum(completed_visits + currently_in_stage + carried_over), 0) from recruiting.report_time_in_stage_between(current_date + 400, null)) = 0
+  and (select count(*) from recruiting.report_time_in_stage_between(current_date + 400, null)) = 9);
+select pg_temp.check('ranges: time in stage for all dates counts every current application',
+  (select sum(currently_in_stage) from recruiting.report_time_in_stage_between('2000-01-01', '2100-01-01')) = 5);
+select pg_temp.check('ranges: hr gets no cost rows from the function', (select count(*) from recruiting.report_cost_by_channel_between(null, null)) = 0);
+update recruiting.application_status set stage_id = 7 where application_id = pg_temp.app(2);
+select pg_temp.check('ranges: outcome_on is the Oregon day of the outcome',
+  (select bool_and(outcome_on = (now() at time zone 'America/Los_Angeles')::date) from recruiting.report_outcome_reasons));
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+select pg_temp.check('ranges: cost with no range equals the view',
+  (select cost_per_applicant from recruiting.report_cost_by_channel_between(null, null) where channel = 'indeed')
+  = (select cost_per_applicant from recruiting.report_cost_by_channel where channel = 'indeed'));
+select pg_temp.check('ranges: cost for a range after the spend period shows no spend or cost',
+  (select spend = 0 and cost_per_applicant is null and applicants_in_periods = 0 from recruiting.report_cost_by_channel_between(current_date + 1, null) where channel = 'indeed'));
+select pg_temp.check('ranges: a range touching only the last day of a spend period counts the whole period',
+  (select spend = 240.00 and applicants_in_periods = 2 from recruiting.report_cost_by_channel_between(current_date, current_date + 10) where channel = 'indeed'));
+select pg_temp.check('ranges: cost for the spend period divides by the applicants inside it',
+  (select spend = 240.00 and cost_per_applicant = 120.00 from recruiting.report_cost_by_channel_between(current_date - 31, current_date) where channel = 'indeed'));
+reset role;
+select set_config('request.jwt.claims', '', true);
+insert into recruiting.offers (application_id, position_id, offered_at, outcome, responded_at)
+  select a.id, a.position_id, current_date - 3, 'accepted', current_date - 1 from recruiting.applications a where a.id = pg_temp.app(4);
+select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
+select pg_temp.check('ranges: offers in range are counted, outside are not',
+  (select sum(offers) from recruiting.report_offer_acceptance_between(current_date - 5, current_date)) = 1
+  and (select count(*) from recruiting.report_offer_acceptance_between(current_date - 30, current_date - 10)) = 0
+  and (select sum(offers) from recruiting.report_offer_acceptance) = 1);
+select pg_temp.as_user('33333333-3333-3333-3333-333333333333');
+select pg_temp.check('ranges: manager gets nothing from the three functions',
+  (select count(*) from recruiting.report_time_in_stage_between(null, null)) + (select count(*) from recruiting.report_cost_by_channel_between(null, null))
+  + (select count(*) from recruiting.report_offer_acceptance_between(null, null)) = 0);
+reset role;
+select set_config('request.jwt.claims', '', true);
+insert into recruiting.profiles (user_id, role, name) values ('44444444-4444-4444-4444-444444444444', 'advertiser', 'Ad Person');
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+select pg_temp.check('ranges: advertiser reads cost but not time in stage or offers',
+  (select count(*) from recruiting.report_cost_by_channel_between(null, null)) = 6
+  and (select count(*) from recruiting.report_time_in_stage_between(null, null)) + (select count(*) from recruiting.report_offer_acceptance_between(null, null)) = 0);
+reset role;
+select pg_temp.check('ranges: anon cannot call the functions',
+  not has_function_privilege('anon', 'recruiting.report_time_in_stage_between(date, date)', 'execute')
+  and not has_function_privilege('anon', 'recruiting.report_cost_by_channel_between(date, date)', 'execute')
+  and not has_function_privilege('anon', 'recruiting.report_offer_acceptance_between(date, date)', 'execute'));
+rollback;
