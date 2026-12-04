@@ -59,6 +59,7 @@
   var seesSpend = false, adsWork = false, seesAiCost = false;
   var ROLE_NAMES = { admin: "Admin", hr: "HR", advertiser: "Advertiser", manager: "Manager" };
   var stages = [], stageById = {};
+  var reasons = [], reasonById = {};   // outcome reasons (admin and HR; migration 20261203000100)
   var archiveId = null;       // id of the stage with is_archive set; its applications are hidden from the list until asked for
   var forms = [], formById = {}, formByLabel = {};
   var positions = [], positionById = {};
@@ -80,7 +81,7 @@
   var $ = function (id) { return document.getElementById(id); };
   var el = function (tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 
-  function emptyFilters() { return { q: "", forms: {}, locs: {}, pos: {}, src: {}, sent: {}, tags: {}, stages: {}, from: "", to: "", resumeOnly: false, dupOnly: false, leadOnly: false, waitOnly: false, followOnly: false, showArchived: false }; }
+  function emptyFilters() { return { q: "", forms: {}, locs: {}, pos: {}, src: {}, sent: {}, tags: {}, reason: {}, stages: {}, from: "", to: "", resumeOnly: false, dupOnly: false, leadOnly: false, waitOnly: false, followOnly: false, showArchived: false }; }
 
   // ---------- Text helpers ----------
   function toText(v) {
@@ -479,7 +480,8 @@
       sb.from("forms").select("id, jotform_form_id, label, language, default_location, questions, field_map, is_active, updated_at"),
       sb.from("positions").select(POSITION_COLUMNS).order("location").order("title"),
       // Names and roles only; the profiles table itself (sign-in settings) is for admins.
-      sb.from("profile_names").select("user_id, name, role")
+      sb.from("profile_names").select("user_id, name, role"),
+      sb.from("outcome_reasons").select("id, side, label, sort_order, is_active").order("side", { ascending: false }).order("sort_order")
     ]);
     var failed = r.filter(function (x) { return x.error; });
     if (failed.length) notice("Could not load reference data: " + errText(failed[0].error));
@@ -490,6 +492,7 @@
     forms.forEach(function (f) { f.short = shortFormLabel(f); formById[f.id] = f; formByLabel[f.label] = f; });
     setPositions(r[2].data || []);
     profileNames = {}; (r[3].data || []).forEach(function (p) { profileNames[p.user_id] = p.name; });
+    reasons = r[4].data || []; reasonById = {}; reasons.forEach(function (x) { reasonById[x.id] = x; });
   }
 
   // A position is the role, kept for good; each period it was open is a position_openings row,
@@ -521,12 +524,19 @@
   // Follow-up (migration 20261202000100): a date and what to do, admin and HR only. The database
   // stamps who set it and when, and refuses a new date in the past or over a year ahead.
   var FOLLOW_COLUMNS = "follow_up_on, follow_up_note, follow_up_set_by, follow_up_set_at";
+  // Outcome reason (migration 20261203000100): why an application ended without a hire, only
+  // while it is in an outcome stage (terminal, not hired, not Archived). The database clears it
+  // when the application moves elsewhere and stamps who picked it.
+  var REASON_COLUMNS = "outcome_reason_id, outcome_reason_set_by, outcome_reason_set_at";
+  var SIDE_LABEL = { rexius: "Our decision", applicant: "Applicant's decision" };
+  function isOutcomeStage(stageId) { var st = stageById[stageId]; return !!(st && st.is_terminal && !st.is_hired && !st.is_archive); }
+
   function followFrom(st) {
     if (!st || !st.follow_up_on) return null;
     return { on: st.follow_up_on, note: st.follow_up_note || "", setBy: st.follow_up_set_by || null, setAt: st.follow_up_set_at ? new Date(st.follow_up_set_at) : null };
   }
   var STAFF_COLUMNS = "id, jotform_submission_id, form_id, submitted_at, imported_at, name, email, email_norm, phone, phone_norm, contact_purged_at, files_purged_at, city, state, location, position_text, position_id, source, source_detail, referred_by, available_start, has_resume, language, jotform_url, origin, entered_by, entered_at, " +
-    "application_status(stage_id, assigned_to, tags, stage_since, updated_at, " + LEAD_COLUMNS + ", " + FOLLOW_COLUMNS + "), application_files(id, storage_path, original_name, kind), status_history(to_stage_id), " +
+    "application_status(stage_id, assigned_to, tags, stage_since, updated_at, " + LEAD_COLUMNS + ", " + FOLLOW_COLUMNS + ", " + REASON_COLUMNS + "), application_files(id, storage_path, original_name, kind), status_history(to_stage_id), " +
     "application_notes(" + NOTE_COLUMNS + ")";
 
   // Good lead (migration 20261113000100): a flag beside the stage, with a reason, an optional
@@ -569,6 +579,7 @@
       jotformUrl: row.jotform_url || "", submissionId: row.jotform_submission_id,
       stageId: st.stage_id, assignedTo: st.assigned_to || "", noteLog: sortNotes((row.application_notes || []).map(noteFrom)), statusAt: st.updated_at || null, tags: st.tags || [], stageSince: st.stage_since ? new Date(st.stage_since) : null,
       lead: leadFrom(st), followUp: followFrom(st),
+      outcomeReasonId: st.outcome_reason_id != null ? st.outcome_reason_id : null, outcomeReasonBy: st.outcome_reason_set_by || null, outcomeReasonAt: st.outcome_reason_set_at ? new Date(st.outcome_reason_set_at) : null,
       furthestSort: furthest,
       files: files
     });
@@ -753,6 +764,7 @@
   function setStage(id, stageId) {
     var a = appById[id]; if (!a || a.stageId === stageId) return;
     a.stageId = stageId; a.stageSince = new Date();
+    if (!isOutcomeStage(stageId) && a.outcomeReasonId != null) { a.outcomeReasonId = null; buildFilterOptions(); }   // the database clears it too
     render(); if (selectedId === id) renderDrawer();
     queue(id, function () { return sb.from("application_status").update({ stage_id: stageId, updated_by: session.user.id }).eq("application_id", id).select(STATUS_BACK); });
   }
@@ -868,6 +880,9 @@
     var anySent = sent.some(function (it) { return it.v !== "(blank)"; });
     $("h-sent").hidden = $("f-sent").hidden = !anySent;
     checkList($("f-sent"), anySent ? sent.slice(0, 30) : [], filters.sent);
+    var why = reasonCounts();
+    $("h-reason").hidden = $("f-reason").hidden = !why.length;
+    checkList($("f-reason"), why, filters.reason);
     var tags = tagCounts();
     $("h-tag").hidden = $("f-tag").hidden = !tags.length;
     checkList($("f-tag"), tags.slice(0, 30), filters.tags);
@@ -879,7 +894,7 @@
   // longer in the list (a position nobody applies to any more) is dropped rather than left
   // filtering out everything. Clear filters clears what is kept too.
   var filtersRestored = false, keptNote = false, keptSig = "";
-  var FILTER_SETS = ["forms", "locs", "pos", "src", "sent", "tags", "stages"];
+  var FILTER_SETS = ["forms", "locs", "pos", "src", "sent", "tags", "reason", "stages"];
   var FILTER_FLAGS = ["resumeOnly", "dupOnly", "leadOnly", "waitOnly", "followOnly", "showArchived"];
   function filtersKey() { return session && session.user ? "rr.filters." + session.user.id : null; }
   function saveFilters() {
@@ -899,7 +914,7 @@
     // What each list offers now; a kept value outside it is dropped.
     var offered = {
       forms: uniqCounts("form"), locs: uniqCounts("location"), pos: uniqCounts("positionText").slice(0, 40), src: uniqCounts("source").slice(0, 25),
-      sent: uniqCounts("assignedTo").slice(0, 30), tags: staff ? tagCounts().slice(0, 30) : [],
+      sent: uniqCounts("assignedTo").slice(0, 30), tags: staff ? tagCounts().slice(0, 30) : [], reason: reasonCounts(),
       stages: stages.map(function (st) { return { v: String(st.id) }; })
     };
     FILTER_SETS.forEach(function (k) {
@@ -923,6 +938,14 @@
     $("q").value = filters.q || ""; $("from").value = filters.from || ""; $("to").value = filters.to || "";
     FILTER_FLAGS.forEach(function (k) { $(k).checked = !!filters[k]; });
   }
+  // Outcome reasons in use, as "Our decision: Pay"-style labels; staff only.
+  function reasonLabel(a) { var x = a.outcomeReasonId != null ? reasonById[a.outcomeReasonId] : null; return x ? (x.side === "rexius" ? "Ours: " : "Theirs: ") + x.label : ""; }
+  function reasonCounts() {
+    if (!staff) return [];
+    var m = Object.create(null);
+    apps.forEach(function (a) { var v = reasonLabel(a); if (v) m[v] = (m[v] || 0) + 1; });
+    return Object.keys(m).sort(function (a, b) { return m[b] - m[a] || a.localeCompare(b); }).map(function (k) { return { v: k, n: m[k] }; });
+  }
   function tagCounts() {
     var m = Object.create(null);
     apps.forEach(function (a) { (a.tags || []).forEach(function (t) { m[t] = (m[t] || 0) + 1; }); });
@@ -944,7 +967,7 @@
   // filters would have matched (a search for a name that only exists in Archived still gets a hint).
   function applyFilters(withArchived) {
     var q = filters.q.trim().toLowerCase();
-    var fF = hasAny(filters.forms), fL = hasAny(filters.locs), fP = hasAny(filters.pos), fS = hasAny(filters.src), fSent = hasAny(filters.sent), fTag = hasAny(filters.tags), fSt = hasAny(filters.stages);
+    var fF = hasAny(filters.forms), fL = hasAny(filters.locs), fP = hasAny(filters.pos), fS = hasAny(filters.src), fSent = hasAny(filters.sent), fTag = hasAny(filters.tags), fWhy = hasAny(filters.reason), fSt = hasAny(filters.stages);
     var hide = !withArchived && archivedHidden();
     return apps.filter(function (a) {
       if (hide && isArchived(a)) return false;
@@ -955,6 +978,7 @@
       if (fS && !filters.src[a.source || "(blank)"]) return false;
       if (fSent && !filters.sent[a.assignedTo || "(blank)"]) return false;
       if (fTag && !(a.tags || []).some(function (t) { return filters.tags[t]; })) return false;
+      if (fWhy && !filters.reason[reasonLabel(a)]) return false;
       if (fSt && !filters.stages[a.stageId]) return false;
       if (filters.from && a.dateKey < filters.from) return false;
       if (filters.to && a.dateKey > filters.to) return false;
@@ -1070,6 +1094,37 @@
     sel.addEventListener("click", function (e) { e.stopPropagation(); });
     sel.addEventListener("change", function (e) { e.stopPropagation(); if (sel.value) setStage(a.id, parseInt(sel.value, 10)); });
     return sel;
+  }
+  // Why it ended (staff): one reason from the list, grouped by whose decision it was. Optional;
+  // detail goes in a note. A retired reason still shows on the applications that have it.
+  function reasonControl(a) {
+    var lab = el("label", null, "Reason");
+    var sel = el("select");
+    var none = el("option", null, "Not recorded"); none.value = ""; sel.appendChild(none);
+    ["rexius", "applicant"].forEach(function (side) {
+      var g = el("optgroup"); g.label = SIDE_LABEL[side];
+      reasons.filter(function (x) { return x.side === side && (x.is_active || x.id === a.outcomeReasonId); }).forEach(function (x) {
+        var o = el("option", null, x.label + (x.is_active ? "" : " (no longer used)")); o.value = String(x.id); g.appendChild(o);
+      });
+      sel.appendChild(g);
+    });
+    sel.value = a.outcomeReasonId != null ? String(a.outcomeReasonId) : "";
+    sel.addEventListener("change", function () {
+      var v = sel.value ? parseInt(sel.value, 10) : null;
+      a.outcomeReasonId = v; render();
+      queue(a.id, function () {
+        return sb.from("application_status").update({ outcome_reason_id: v, updated_by: session.user.id }).eq("application_id", a.id).select(REASON_COLUMNS + ", updated_at").single().then(function (res) {
+          if (!res.error) { a.outcomeReasonId = res.data.outcome_reason_id; a.outcomeReasonBy = res.data.outcome_reason_set_by; a.outcomeReasonAt = res.data.outcome_reason_set_at ? new Date(res.data.outcome_reason_set_at) : null; a.statusAt = res.data.updated_at; buildFilterOptions(); render(); if (selectedId === a.id) renderDrawer(); }
+          return res;
+        });
+      });
+    });
+    lab.appendChild(sel);
+    var hint = a.outcomeReasonId != null && a.outcomeReasonBy
+      ? "Picked " + (a.outcomeReasonAt ? fmtDate(a.outcomeReasonAt) + " " : "") + "by " + (profileNames[a.outcomeReasonBy] || "a removed user") + ". Details go in a note."
+      : "Why it ended, for the reports. Details go in a note.";
+    lab.appendChild(el("span", "hint", hint));
+    return lab;
   }
   function fileIcon(f) { return f.kind === "resume" ? "📄" : f.kind === "scan" ? "🖨️" : "📎"; }
   function fileLabel(f) { return (f.kind === "scan" ? "Scan: " : "") + (f.original_name || fileName(f.storage_path)); }
@@ -1388,6 +1443,7 @@
     var rv = el("div", "review");
     if (staff) {
       var l1 = el("label", null, "Status"); l1.appendChild(statusControl(a)); rv.appendChild(l1);
+      if (isOutcomeStage(a.stageId) && reasons.length) rv.appendChild(reasonControl(a));
       rv.appendChild(leadControl(a));
       var l2 = el("label", null, "Sent to / hiring manager"); var inp = el("input"); inp.type = "text"; inp.value = a.assignedTo; inp.placeholder = "Name of the manager you passed this to";
       // Suggest the names already used, and keep one spelling: a name typed with different
@@ -2104,12 +2160,12 @@
   function exportCsv() {
     var rows = sortRows(applyFilters());
     var head = ["Name", "Email", "Phone", "City", "State", "Applied", "Form", "Origin", "Entered by", "Location", "Position", "Matched opening", "Heard from", "Referred by", "Can start", "Status", "In stage since", "Sent to", "Resume", "Files", "Good lead"];
-    if (staff) head = head.concat(["Tags", "Notes", "Jotform link", "Lead reason", "Lead revisit", "Lead kept until", "Follow up on", "Follow-up"]);
+    if (staff) head = head.concat(["Tags", "Notes", "Jotform link", "Lead reason", "Lead revisit", "Lead kept until", "Follow up on", "Follow-up", "Outcome reason"]);
     var lines = [head.join(",")];
     rows.forEach(function (a) {
       var cells = [a.name, a.email, a.phone, a.city, a.state, a.dateKey, a.form, a.origin, a.enteredBy ? (profileNames[a.enteredBy] || "removed user") : "", a.location, a.positionText, a.positionTitle, a.source + (a.sourceDetail ? " (" + a.sourceDetail + ")" : ""), a.referredBy, a.availableStart,
         stageName(a.stageId), a.stageSince ? ymd(a.stageSince) : "", a.assignedTo, a.files.some(function (f) { return f.kind === "resume"; }) ? "yes" : "no", a.files.map(fileLabel).join("; "), a.lead ? "yes" : ""];
-      if (staff) cells = cells.concat([a.tags.join("; "), notesText(a), a.jotformUrl, a.lead ? a.lead.reason : "", a.lead ? a.lead.revisitOn : "", a.lead ? a.lead.keepUntil : "", a.followUp ? a.followUp.on : "", a.followUp ? a.followUp.note : ""]);
+      if (staff) cells = cells.concat([a.tags.join("; "), notesText(a), a.jotformUrl, a.lead ? a.lead.reason : "", a.lead ? a.lead.revisitOn : "", a.lead ? a.lead.keepUntil : "", a.followUp ? a.followUp.on : "", a.followUp ? a.followUp.note : "", reasonLabel(a)]);
       lines.push(cells.map(csvCell).join(","));
     });
     var blob = new Blob(["﻿" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" });

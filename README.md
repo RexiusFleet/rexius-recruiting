@@ -2274,6 +2274,44 @@ and a search were set as HR; after a reload all but the search came back with th
 change removed the hint, Clear filters emptied what was kept, and the admin signing in on the
 same browser started with clean filters.
 
+## What the outcome reasons created
+
+Migration `20261203000100_outcome_reasons.sql` and `web/` (2026-12-04, branch
+`claude/applications-outcome-reasons`). Apply the migration with `npm run db:migrate` before the
+`web/` change merges; no function to deploy.
+
+When an application ends without a hire, staff can record why, so the reports can show why
+candidates drop out. Admin and HR only.
+
+- **The list**, table `recruiting.outcome_reasons`, in two groups:
+  - Our decision: Position filled or closed; Missing a required licence or certification; Not
+    enough relevant experience; Schedule or availability does not fit; Location does not fit;
+    Did not complete hiring steps; Other (see notes).
+  - Applicant's decision: Took another job; Pay; Hours or schedule; Location or commute; No
+    longer interested; Could not be reached; Did not come to the interview; Other (see notes).
+
+  There is no page to edit it yet. To add a reason, run in the SQL Editor
+  `insert into recruiting.outcome_reasons (side, label, sort_order) values ('applicant', 'New reason', 80);`
+  (side is `rexius` or `applicant`). To retire one, set `is_active = false`: applications keep
+  it, nobody can pick it again. Reasons describe what happened in hiring, never the person:
+  nothing about health, family, age or any other protected detail.
+- **Columns** on `application_status`: `outcome_reason_id`, `outcome_reason_set_by`,
+  `outcome_reason_set_at`. The trigger `keep_outcome_reason` keeps a reason only while the stage
+  is an outcome stage (terminal, not Hired, not Archived: today Not selected and Withdrawn),
+  stamps who and when, refuses a retired reason, and clears it when the application moves back
+  into the pipeline, to Hired or to Archived. The manager view does not carry it.
+- **Drawer**: in Not selected or Withdrawn, a **Reason** box appears under Status. It is
+  optional ("Not recorded" until picked); detail goes in a note.
+- **List**: an **Outcome reason** filter in the rail ("Ours: …" / "Theirs: …"), shown once any
+  application has one, and kept with the other remembered filters. **CSV** adds "Outcome
+  reason". A bulk move to Not selected does not ask for a reason; pick it per application.
+- **Reports**: no report shows reasons yet. The Reports chat can add one from
+  `application_status.outcome_reason_id` and `stage_since` (when the outcome happened).
+
+Checked on the local stack on 2026-12-04: moving an application to Withdrawn showed the Reason
+box with both groups, picking "Could not be reached" saved with the name and date and appeared
+in the filter, and moving it back to Reviewed cleared it; 398 policy checks pass.
+
 ## Manual steps in Supabase (do these in order)
 
 You need: a terminal with Node 22 or newer (the Supabase CLI runs through `npx`; the
