@@ -81,7 +81,7 @@
   var $ = function (id) { return document.getElementById(id); };
   var el = function (tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 
-  function emptyFilters() { return { q: "", forms: {}, locs: {}, pos: {}, src: {}, sent: {}, tags: {}, reason: {}, stages: {}, from: "", to: "", resumeOnly: false, dupOnly: false, leadOnly: false, waitOnly: false, followOnly: false, noAnswerOnly: false, showArchived: false }; }
+  function emptyFilters() { return { q: "", forms: {}, locs: {}, pos: {}, src: {}, sent: {}, tags: {}, reason: {}, stages: {}, from: "", to: "", resumeOnly: false, dupOnly: false, leadOnly: false, waitOnly: false, followOnly: false, noAnswerOnly: false, interviewOnly: false, showArchived: false }; }
 
   // ---------- Text helpers ----------
   function toText(v) {
@@ -524,6 +524,13 @@
   // Follow-up (migration 20261202000100): a date and what to do, admin and HR only. The database
   // stamps who set it and when, and refuses a new date in the past or over a year ahead.
   var FOLLOW_COLUMNS = "follow_up_on, follow_up_note, follow_up_set_by, follow_up_set_at";
+  // Interview (migration 20261205000100): a date and time and where, admin and HR only. The
+  // database stamps who set it and when, and refuses a new time over 30 days ago or a year ahead.
+  var INTERVIEW_COLUMNS = "interview_at, interview_where, interview_set_by, interview_set_at";
+  function interviewFrom(st) {
+    if (!st || !st.interview_at) return null;
+    return { at: new Date(st.interview_at), where: st.interview_where || "", setBy: st.interview_set_by || null, setAt: st.interview_set_at ? new Date(st.interview_set_at) : null };
+  }
   // Outcome reason (migration 20261203000100): why an application ended without a hire, only
   // while it is in an outcome stage (terminal, not hired, not Archived). The database clears it
   // when the application moves elsewhere and stamps who picked it.
@@ -536,7 +543,7 @@
     return { on: st.follow_up_on, note: st.follow_up_note || "", setBy: st.follow_up_set_by || null, setAt: st.follow_up_set_at ? new Date(st.follow_up_set_at) : null };
   }
   var STAFF_COLUMNS = "id, jotform_submission_id, form_id, submitted_at, imported_at, name, email, email_norm, phone, phone_norm, contact_purged_at, files_purged_at, city, state, location, position_text, position_id, source, source_detail, referred_by, available_start, has_resume, language, jotform_url, origin, entered_by, entered_at, " +
-    "application_status(stage_id, assigned_to, tags, stage_since, updated_at, " + LEAD_COLUMNS + ", " + FOLLOW_COLUMNS + ", " + REASON_COLUMNS + "), application_files(id, storage_path, original_name, kind), status_history(to_stage_id), " +
+    "application_status(stage_id, assigned_to, tags, stage_since, updated_at, " + LEAD_COLUMNS + ", " + FOLLOW_COLUMNS + ", " + INTERVIEW_COLUMNS + ", " + REASON_COLUMNS + "), application_files(id, storage_path, original_name, kind), status_history(to_stage_id), " +
     "application_notes(" + NOTE_COLUMNS + "), contacts(at, template_key)";
 
   // Good lead (migration 20261113000100): a flag beside the stage, with a reason, an optional
@@ -578,7 +585,7 @@
       origin: row.origin || "jotform", enteredBy: row.entered_by || null, enteredAt: row.entered_at ? new Date(row.entered_at) : null,
       jotformUrl: row.jotform_url || "", submissionId: row.jotform_submission_id,
       stageId: st.stage_id, assignedTo: st.assigned_to || "", noteLog: sortNotes((row.application_notes || []).map(noteFrom)), statusAt: st.updated_at || null, tags: st.tags || [], stageSince: st.stage_since ? new Date(st.stage_since) : null,
-      lead: leadFrom(st), followUp: followFrom(st), noAnswer: noAnswerFrom(row.contacts),
+      lead: leadFrom(st), followUp: followFrom(st), interview: interviewFrom(st), noAnswer: noAnswerFrom(row.contacts),
       outcomeReasonId: st.outcome_reason_id != null ? st.outcome_reason_id : null, outcomeReasonBy: st.outcome_reason_set_by || null, outcomeReasonAt: st.outcome_reason_set_at ? new Date(st.outcome_reason_set_at) : null,
       furthestSort: furthest,
       files: files
@@ -850,6 +857,90 @@
     box.appendChild(form);
     return box;
   }
+  // ---------- Interview (staff) ----------
+  // One interview per application: when and where. The list marks interviews from today to two
+  // weeks ahead ("Interview Tue 10:00 AM"); "Interviews this week" is today and the six days after
+  // (Oregon calendar); the sort puts upcoming interviews first, soonest on top, then past ones,
+  // latest first. Times are entered and shown in this computer's time zone (Oregon for Rexius).
+  function oregonDayPlus(n) { var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(oregonToday()); return new Date(Date.UTC(+m[1], +m[2] - 1, +m[3] + n)).toISOString().slice(0, 10); }
+  function interviewDay(a) { return a.interview ? oregonYmd(a.interview.at) : ""; }
+  function interviewSoon(a) { var d = interviewDay(a); return !!d && d >= oregonToday() && d <= oregonDayPlus(14); }
+  function interviewThisWeek(a) { var d = interviewDay(a); return !!d && d >= oregonToday() && d <= oregonDayPlus(6); }
+  function interviewKey(a) {
+    if (!a.interview) return Infinity;
+    var t = a.interview.at.getTime();
+    return interviewDay(a) >= oregonToday() ? t : 1e15 - t;   // upcoming soonest first, then past latest first
+  }
+  function interviewShort(d) {
+    var sameDay = oregonYmd(d) === oregonToday();
+    return (sameDay ? "today " : d.toLocaleDateString(undefined, { weekday: "short" }) + " " + (interviewDayGap(d) > 6 ? d.toLocaleDateString(undefined, { month: "short", day: "numeric" }) + " " : "")) +
+      d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  }
+  function interviewDayGap(d) { var a = Date.parse(oregonYmd(d)), b = Date.parse(oregonToday()); return Math.round((a - b) / 86400000); }
+  function interviewText(iv) {
+    var past = iv.at < new Date();
+    return (past ? "Interviewed " : "Interview ") + iv.at.toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) + (iv.where ? " · " + iv.where : "");
+  }
+  function saveInterview(id, patch) {
+    var a = appById[id]; if (!a) return;
+    patch.updated_by = session.user.id;
+    queue(id, function () {
+      return sb.from("application_status").update(patch).eq("application_id", id).select(INTERVIEW_COLUMNS + ", updated_at").single().then(function (res) {
+        if (!res.error) { a.interview = interviewFrom(res.data); a.statusAt = res.data.updated_at; render(); if (selectedId === id) renderDrawer(); }
+        return res;
+      });
+    });
+  }
+  function interviewControl(a) {
+    var box = el("div", "follow-box interview-box" + (a.interview ? " on" : ""));
+    var form = el("form", "review"); form.hidden = true;
+    var head = el("div", "follow-head");
+    var set = el("button", "btn small", "+ Set an interview"); set.type = "button";
+    set.title = "When and where the interview is. Nothing is sent to the applicant.";
+    function openForm() { form.hidden = false; head.hidden = true; when.focus(); }
+    if (a.interview) {
+      var iv = a.interview;
+      head.appendChild(el("div", null, interviewText(iv)));
+      head.appendChild(el("div", "hint", "Set " + (iv.setAt ? fmtDate(iv.setAt) : "") + (iv.setBy ? " by " + (profileNames[iv.setBy] || "a removed user") : "")));
+      var acts = el("div", "row");
+      var change = el("button", "btn small", "Change"); change.type = "button"; change.addEventListener("click", openForm);
+      var clear = el("button", "link", "Clear"); clear.type = "button";
+      clear.title = "Remove the interview (cancelled, or not needed). Add a note if it matters later.";
+      clear.addEventListener("click", function () { saveInterview(a.id, { interview_at: null }); });
+      acts.appendChild(change); acts.appendChild(clear); head.appendChild(acts);
+    } else {
+      set.addEventListener("click", openForm); head.appendChild(set);
+    }
+    box.appendChild(head);
+    function localStamp(d) { var p = function (n) { return String(n).padStart(2, "0"); }; return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate()) + "T" + p(d.getHours()) + ":" + p(d.getMinutes()); }
+    var row = el("div", "row");
+    var lw = el("label", null, "Interview on"); var when = el("input"); when.type = "datetime-local"; when.required = true;
+    var lo = new Date(Date.now() - 30 * 86400000), hi = new Date(Date.now() + 365 * 86400000);
+    when.min = localStamp(lo); when.max = localStamp(hi);
+    if (a.interview) when.value = localStamp(a.interview.at);
+    else when.value = workdayAfter(oregonToday(), 1) + "T10:00";   // next weekday, 10 AM
+    lw.appendChild(when); row.appendChild(lw);
+    var lp = el("label", null, "Where (optional)"); var where = el("input"); where.type = "text"; where.maxLength = 120;
+    where.placeholder = "Eugene yard office, phone, video"; where.value = a.interview ? a.interview.where : ""; lp.appendChild(where); row.appendChild(lp);
+    form.appendChild(row);
+    var err = el("div", "err"); form.appendChild(err);
+    var btns = el("div", "row");
+    var save = el("button", "btn small primary", "Save interview"); save.type = "submit";
+    var cancel = el("button", "link", "Cancel"); cancel.type = "button";
+    cancel.addEventListener("click", function () { form.hidden = true; head.hidden = false; err.textContent = ""; });
+    btns.appendChild(save); btns.appendChild(cancel); form.appendChild(btns);
+    form.addEventListener("submit", function (e) {
+      e.preventDefault(); err.textContent = "";
+      var at = when.value ? new Date(when.value) : null;   // datetime-local: this computer's time
+      if (!at || isNaN(at)) { err.textContent = "Enter the date and time of the interview."; return; }
+      var unchanged = a.interview && localStamp(a.interview.at) === when.value;
+      if (!unchanged && at < new Date(Date.now() - 30 * 86400000)) { err.textContent = "An interview time can be at most 30 days ago."; return; }
+      if (!unchanged && at > new Date(Date.now() + 365 * 86400000)) { err.textContent = "An interview time can be at most a year ahead."; return; }
+      saveInterview(a.id, { interview_at: unchanged ? a.interview.at.toISOString() : at.toISOString(), interview_where: where.value.trim() || null });
+    });
+    box.appendChild(form);
+    return box;
+  }
   // Last day a lead may be kept: twelve months after the application (the database enforces it).
   function leadCap(a) { var d = new Date(a.when.getTime()); d.setFullYear(d.getFullYear() + 1); return ymd(d); }
 
@@ -895,7 +986,7 @@
   // filtering out everything. Clear filters clears what is kept too.
   var filtersRestored = false, keptNote = false, keptSig = "";
   var FILTER_SETS = ["forms", "locs", "pos", "src", "sent", "tags", "reason", "stages"];
-  var FILTER_FLAGS = ["resumeOnly", "dupOnly", "leadOnly", "waitOnly", "followOnly", "noAnswerOnly", "showArchived"];
+  var FILTER_FLAGS = ["resumeOnly", "dupOnly", "leadOnly", "waitOnly", "followOnly", "noAnswerOnly", "interviewOnly", "showArchived"];
   function filtersKey() { return session && session.user ? "rr.filters." + session.user.id : null; }
   function saveFilters() {
     var key = filtersKey(); if (!key || !filtersRestored) return;
@@ -922,7 +1013,7 @@
       filters[k] = {};
       (Array.isArray(saved[k]) ? saved[k] : []).forEach(function (v) { if (ok[v]) filters[k][k === "stages" ? +v : v] = true; });
     });
-    FILTER_FLAGS.forEach(function (k) { filters[k] = !!saved[k] && ((k !== "followOnly" && k !== "noAnswerOnly") || staff); });
+    FILTER_FLAGS.forEach(function (k) { filters[k] = !!saved[k] && ((k !== "followOnly" && k !== "noAnswerOnly" && k !== "interviewOnly") || staff); });
     if (filters.showArchived && archiveId === null) filters.showArchived = false;
     var day = /^\d{4}-\d{2}-\d{2}$/;
     filters.from = day.test(saved.from || "") ? saved.from : ""; filters.to = day.test(saved.to || "") ? saved.to : "";
@@ -988,6 +1079,7 @@
       if (filters.waitOnly && overdue(a) == null) return false;
       if (filters.followOnly && !followDue(a)) return false;
       if (filters.noAnswerOnly && noAnswerTries(a) < NO_ANSWER_FILTER_MIN) return false;
+      if (filters.interviewOnly && !interviewThisWeek(a)) return false;
       return true;
     });
   }
@@ -1036,6 +1128,7 @@
       else if (k === "name") r = a.nameKey.localeCompare(b.nameKey);
       else if (k === "status") { r = stageIndex(a.stageId) - stageIndex(b.stageId); if (!r) r = b.when - a.when; }
       else if (k === "revisit") { r = revisitKey(a).localeCompare(revisitKey(b)); if (!r) r = b.when - a.when; }
+      else if (k === "interview") { r = interviewKey(a) - interviewKey(b); if (!r) r = b.when - a.when; }
       else if (k === "follow") { r = (a.followUp ? a.followUp.on : "~").localeCompare(b.followUp ? b.followUp.on : "~"); if (!r) r = b.when - a.when; }
       else if (k === "waiting") { r = (overdue(a) == null ? -1 : daysInStage(a)) - (overdue(b) == null ? -1 : daysInStage(b)); if (!r) r = b.when - a.when; }
       else if (k === "position") { r = (a.positionText || "zz").localeCompare(b.positionText || "zz"); if (!r) r = b.when - a.when; }
@@ -1196,6 +1289,8 @@
     $("followN").textContent = followTotal ? String(followTotal) : "";
     var noAnswerTotal = apps.filter(function (a) { return noAnswerTries(a) >= NO_ANSWER_FILTER_MIN; }).length;
     $("noAnswerN").textContent = noAnswerTotal ? String(noAnswerTotal) : "";
+    var interviewTotal = apps.filter(interviewThisWeek).length;
+    $("interviewN").textContent = interviewTotal ? String(interviewTotal) : "";
     var count = $("count"); count.textContent = "";
     if (apps.length) {
       count.appendChild(document.createTextNode(filtered ? rows.length.toLocaleString() + " of " + base.toLocaleString() + " applications match" : rows.length.toLocaleString() + " applications"));
@@ -1242,6 +1337,7 @@
       if (a.lead) { var star = el("span", "lead", "★"); star.title = "Good lead" + (a.lead.reason ? ": " + a.lead.reason : "") + (a.lead.revisitOn ? " (revisit " + fmtDay(a.lead.revisitOn) + ")" : ""); star.setAttribute("aria-label", "Good lead"); tdN.appendChild(star); }
       else if (a.leadDups && a.leadDups.length) { var past = el("span", "lead past", "★ earlier lead"); past.title = "An earlier application from this person is flagged as a good lead"; tdN.appendChild(past); }
       if (followDue(a)) { var fu = el("span", "follow", "Follow up"); fu.title = followText(a.followUp); fu.setAttribute("aria-label", followText(a.followUp)); tdN.appendChild(fu); }
+      if (interviewSoon(a)) { var iv = el("span", "interview", "Interview " + interviewShort(a.interview.at)); iv.title = interviewText(a.interview); iv.setAttribute("aria-label", interviewText(a.interview)); tdN.appendChild(iv); }
       if (noAnswerTries(a)) { var na = el("span", "tries", noAnswerTries(a) + (noAnswerTries(a) === 1 ? " try" : " tries")); na.title = noAnswerText(a); na.setAttribute("aria-label", noAnswerText(a)); tdN.appendChild(na); }
       if (overdue(a) != null) { var w = el("span", "wait", daysInStage(a) + " d"); w.title = "Needs attention: " + waitText(a); w.setAttribute("aria-label", "Needs attention, " + waitText(a)); tdN.appendChild(w); }
       tdN.appendChild(el("small", null, a.contactPurged ? "contact details removed" : (a.email || a.phone || "")));
@@ -1551,6 +1647,7 @@
       var l4 = el("label", null, "Tags (comma separated)"); var tg = el("input"); tg.type = "text"; tg.value = a.tags.join(", "); tg.placeholder = "spring, bilingual, CDL";
       tg.addEventListener("change", function () { var tags = tg.value.split(",").map(function (s) { return s.trim(); }).filter(Boolean); saveStatusFields(a.id, { tags: tags }); }); l4.appendChild(tg); rv.appendChild(l4);
       rv.appendChild(followControl(a));
+      rv.appendChild(interviewControl(a));
       rv.appendChild(notesBlock(a));
       var sv = el("div", "saving"); sv.id = "savingNote"; rv.appendChild(sv);
       var hist = el("ul", "history"); hist.id = "historyList"; hist.appendChild(el("li", null, "Loading history…")); rv.appendChild(hist);
@@ -2325,12 +2422,12 @@
   function exportCsv() {
     var rows = sortRows(applyFilters());
     var head = ["Name", "Email", "Phone", "City", "State", "Applied", "Form", "Origin", "Entered by", "Location", "Position", "Matched opening", "Heard from", "Referred by", "Can start", "Status", "In stage since", "Sent to", "Resume", "Files", "Good lead"];
-    if (staff) head = head.concat(["Tags", "Notes", "Jotform link", "Lead reason", "Lead revisit", "Lead kept until", "Follow up on", "Follow-up", "Outcome reason", "Calls, no answer"]);
+    if (staff) head = head.concat(["Tags", "Notes", "Jotform link", "Lead reason", "Lead revisit", "Lead kept until", "Follow up on", "Follow-up", "Outcome reason", "Calls, no answer", "Interview", "Interview where"]);
     var lines = [head.join(",")];
     rows.forEach(function (a) {
       var cells = [a.name, a.email, a.phone, a.city, a.state, a.dateKey, a.form, a.origin, a.enteredBy ? (profileNames[a.enteredBy] || "removed user") : "", a.location, a.positionText, a.positionTitle, a.source + (a.sourceDetail ? " (" + a.sourceDetail + ")" : ""), a.referredBy, a.availableStart,
         stageName(a.stageId), a.stageSince ? ymd(a.stageSince) : "", a.assignedTo, a.files.some(function (f) { return f.kind === "resume"; }) ? "yes" : "no", a.files.map(fileLabel).join("; "), a.lead ? "yes" : ""];
-      if (staff) cells = cells.concat([a.tags.join("; "), notesText(a), a.jotformUrl, a.lead ? a.lead.reason : "", a.lead ? a.lead.revisitOn : "", a.lead ? a.lead.keepUntil : "", a.followUp ? a.followUp.on : "", a.followUp ? a.followUp.note : "", reasonLabel(a), a.noAnswer ? String(a.noAnswer.n) : ""]);
+      if (staff) cells = cells.concat([a.tags.join("; "), notesText(a), a.jotformUrl, a.lead ? a.lead.reason : "", a.lead ? a.lead.revisitOn : "", a.lead ? a.lead.keepUntil : "", a.followUp ? a.followUp.on : "", a.followUp ? a.followUp.note : "", reasonLabel(a), a.noAnswer ? String(a.noAnswer.n) : "", a.interview ? oregonYmd(a.interview.at) + " " + a.interview.at.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }) : "", a.interview ? a.interview.where : ""]);
       lines.push(cells.map(csvCell).join(","));
     });
     var blob = new Blob(["﻿" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
@@ -2460,11 +2557,12 @@
   $("waitOnly").addEventListener("change", function () { filters.waitOnly = this.checked; shown = SHOW_STEP; render(); });
   $("followOnly").addEventListener("change", function () { filters.followOnly = this.checked; shown = SHOW_STEP; render(); });
   $("noAnswerOnly").addEventListener("change", function () { filters.noAnswerOnly = this.checked; shown = SHOW_STEP; render(); });
+  $("interviewOnly").addEventListener("change", function () { filters.interviewOnly = this.checked; shown = SHOW_STEP; render(); });
   $("showArchived").addEventListener("change", function () { setShowArchived(this.checked); render(); });
   $("sort").addEventListener("change", function () { var p = this.value.split(":"); sort = { key: p[0], dir: p[1] }; render(); });
   $("clearBtn").addEventListener("click", function () {
     filters = emptyFilters();
-    $("q").value = ""; $("from").value = ""; $("to").value = ""; $("resumeOnly").checked = false; $("dupOnly").checked = false; $("leadOnly").checked = false; $("waitOnly").checked = false; $("followOnly").checked = false; $("noAnswerOnly").checked = false; $("showArchived").checked = false;
+    $("q").value = ""; $("from").value = ""; $("to").value = ""; $("resumeOnly").checked = false; $("dupOnly").checked = false; $("leadOnly").checked = false; $("waitOnly").checked = false; $("followOnly").checked = false; $("noAnswerOnly").checked = false; $("interviewOnly").checked = false; $("showArchived").checked = false;
     buildFilterOptions(); shown = SHOW_STEP; render();
   });
   $("moreBtn").addEventListener("click", function () { shown += SHOW_STEP; render(); });

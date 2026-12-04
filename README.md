@@ -2490,6 +2490,38 @@ Checked on the local stack on 2026-12-04: two no-answer calls showed "2 tries" a
 found that application only; a contact logged afterwards cleared another's "1 try"; moving the
 first to Not selected removed its badge and the filter count.
 
+## What the interview dates created
+
+Migration `20261205000100_interview_dates.sql` and `web/` (2026-12-04, branch
+`claude/applications-interview-date`). Apply the migration with `npm run db:migrate` before the
+`web/` change merges; no function to deploy.
+
+An application can carry one interview: a date and time and, optionally, where ("Eugene yard
+office", "phone"). Admin and HR only, like the rest of the review; the manager view does not
+carry it. In the drawer, under the follow-up, "+ Set an interview" opens a form that starts at
+the next weekday, 10 AM; once set, the box shows "Interview Mon, Dec 7, 10:00 AM · Eugene yard
+office" (or "Interviewed …" once it has passed) with who set it, Change and Clear. Times are
+entered and shown in the computer's own time zone, which is Oregon for Rexius.
+
+- The list marks interviews from today to two weeks ahead beside the name ("Interview Mon
+  10:00 AM"; further than a week out, with the date).
+- The filter rail has **Interviews this week** (today and the six days after, Oregon calendar)
+  with a count, and the sort menu **Interview time**: upcoming first, soonest on top, then past
+  interviews, latest first, then the rest.
+- The CSV has "Interview" and "Interview where" columns.
+
+The database (trigger `keep_interview_fields`) stamps who set the interview and when, refuses a
+new time more than 30 days ago (recording one already held is fine) or more than a year ahead,
+keeps an existing time while only the place changes, and blanks the place and stamps when the
+time is cleared. Nothing happens on its own: no email or invitation goes to the applicant and
+the stage does not change. `scripts/test-policies.sql`: seven new checks.
+
+Checked on the local stack on 2026-12-04 (a Friday): the form started at Monday Dec 7, 10 AM;
+saving showed it in the drawer and the list and counted it under Interviews this week; one on
+Dec 14 showed with its date but stayed out of this week; one on Dec 1 showed as "Interviewed";
+a time two months back was refused by the form; the sort put Dec 7, Dec 14, Dec 1, then the
+rest; Clear removed it.
+
 ## Manual steps in Supabase (do these in order)
 
 You need: a terminal with Node 22 or newer (the Supabase CLI runs through `npx`; the
