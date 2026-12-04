@@ -511,6 +511,11 @@ table.mini tr.market-different td { color: var(--faint); }
 /* Drawer contact log: the add form folds behind "+ Log a contact" */
 .contact-add { margin-top: 8px; }
 .contact-acts { display: flex; gap: 8px; justify-content: flex-end; }
+/* Called, no answer: one click beside "+ Log a contact" */
+.contact-top { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.no-answer { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.no-answer label.inline { display: flex; gap: 6px; align-items: center; margin: 0; font-weight: normal; color: var(--mute); font-size: var(--fs-sm); }
+.no-answer select { width: auto; padding: 2px 6px; }
 #inviteModal label.check { display: flex; gap: 8px; align-items: flex-start; font-weight: normal; cursor: pointer; }
 #inviteModal label.check input { width: auto; margin-top: 3px; }
 #usersTable td .hint { white-space: nowrap; }

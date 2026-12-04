@@ -1721,7 +1721,7 @@
     var r = await Promise.all([
       sb.from("applications").select("answers").eq("id", id).single(),
       sb.from("status_history").select("id, from_stage_id, to_stage_id, changed_by, changed_at").eq("application_id", id).order("changed_at", { ascending: false }),
-      sb.from("contacts").select("id, kind, direction, summary, by_name, at, logged_at").eq("application_id", id).order("at", { ascending: false }),
+      sb.from("contacts").select(CONTACT_COLS).eq("application_id", id).order("at", { ascending: false }),
       sb.from("manager_feedback").select("id, manager_user_id, verdict, note, at").eq("application_id", id).order("at", { ascending: false }),
       sb.from("offers").select(OFFER_COLS).eq("application_id", id).order("offered_at", { ascending: false }),
       sb.from("referrals").select("id, application_id, referrer_name, referrer_employee, hired, bonus_paid_at, notes").eq("application_id", id).maybeSingle()
@@ -1871,6 +1871,7 @@
       ul.appendChild(el("li", null, fmtDateTime(new Date(h.changed_at)) + " — " + what + " · " + who));
     });
   }
+  var CONTACT_COLS = "id, kind, direction, summary, template_key, by_name, at, logged_at";
   var KIND_LABEL = { email: "Email", call: "Call", text: "Text", in_person: "In person" };
   // Notes (admin and HR, a log since 2026-12-04): a box to add one, then the notes, newest first.
   // A note the user wrote in the last 24 hours has Edit and Delete; the database holds the same
@@ -1952,8 +1953,10 @@
     showHint(); draw();
     return wrap;
   }
+  var shownContacts = { id: null, rows: [] };   // the open application's log, for the no-answer count
   function renderContacts(rows, error) {
     var ul = $("contactList"); if (!ul) return; ul.innerHTML = "";
+    shownContacts = { id: error ? null : selectedId, rows: error ? [] : rows };
     if (error) { ul.appendChild(el("li", "hint", "Could not load the contact log: " + errText(error))); return; }
     if (!rows.length) { ul.appendChild(el("li", "hint", "No contact logged yet.")); return; }
     rows.forEach(function (c) {
@@ -2008,16 +2011,77 @@
       if (isNaN(at)) { werr.textContent = "Enter the date and time of the contact."; return; }
       if (at - Date.now() > 5 * 60 * 1000) { werr.textContent = "A contact cannot be in the future."; return; }
       btn.disabled = true;
-      var res = await sb.from("contacts").insert({ application_id: a.id, kind: kind.value, direction: dir.value, summary: summary, template_key: tmpl ? tmpl.templateKey() : null, at: at.toISOString(), by_user_id: session.user.id, by_name: profile.name }).select("id, kind, direction, summary, by_name, at, logged_at");
+      var res = await sb.from("contacts").insert({ application_id: a.id, kind: kind.value, direction: dir.value, summary: summary, template_key: tmpl ? tmpl.templateKey() : null, at: at.toISOString(), by_user_id: session.user.id, by_name: profile.name }).select(CONTACT_COLS);
       btn.disabled = false;
       if (res.error) { notice("Could not log the contact: " + errText(res.error)); return; }
       sum.value = ""; fold(false);
       if (selectedId !== a.id) return;
-      var r2 = await sb.from("contacts").select("id, kind, direction, summary, by_name, at, logged_at").eq("application_id", a.id).order("at", { ascending: false });
+      var r2 = await sb.from("contacts").select(CONTACT_COLS).eq("application_id", a.id).order("at", { ascending: false });
       renderContacts(r2.data || [], r2.error);
     });
-    wrap.appendChild(open); wrap.appendChild(form);
+    open.addEventListener("click", function () { quick.hidden = true; });
+    cancel.addEventListener("click", function () { quick.hidden = false; });
+    form.addEventListener("submit", function () { quick.hidden = false; });
+    var quick = noAnswerControl(a);
+    var top = el("div", "contact-top"); top.appendChild(open); top.appendChild(quick);
+    wrap.appendChild(top); wrap.appendChild(form);
     return wrap;
+  }
+
+  // Called, no answer (2026-12-04): the commonest call HR makes, in one click. It logs an
+  // outbound call dated now ("Called, no answer", with the try number when there were earlier
+  // ones) and sets the application's follow-up to try again, replacing any follow-up already
+  // set. "Then try again" picks the gap; a day that lands on a weekend moves to Monday. Undo
+  // removes that log entry and puts the earlier follow-up back. Nothing else changes: the stage
+  // stays where it is, even after several tries.
+  var NO_ANSWER_KEY = "no_answer";
+  var NO_ANSWER_GAPS = [["tomorrow", 1], ["in 2 days", 2], ["in a week", 7], ["no follow-up", 0]];
+  function workdayAfter(ymdText, n) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(ymdText);
+    var d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3] + n));
+    var dow = d.getUTCDay(); if (dow === 6) d.setUTCDate(d.getUTCDate() + 2); else if (dow === 0) d.setUTCDate(d.getUTCDate() + 1);
+    return d.toISOString().slice(0, 10);
+  }
+  function ordinal(n) { var t = n % 100, u = n % 10; return n + (t >= 11 && t <= 13 ? "th" : u === 1 ? "st" : u === 2 ? "nd" : u === 3 ? "rd" : "th"); }
+  function noAnswerControl(a) {
+    var box = el("div", "no-answer");
+    var btn = el("button", "btn small", "Called, no answer"); btn.type = "button";
+    btn.title = "Log a call with no answer, dated now, and set a follow-up to try again";
+    var lg = el("label", "inline", "then try again "); var gap = el("select");
+    NO_ANSWER_GAPS.forEach(function (g) { var o = el("option", null, g[0]); o.value = String(g[1]); gap.appendChild(o); });
+    gap.value = "2"; lg.appendChild(gap);
+    box.appendChild(btn); box.appendChild(lg);
+    btn.addEventListener("click", async function () {
+      var tries = (shownContacts.id === a.id ? shownContacts.rows : []).filter(function (c) { return c.template_key === NO_ANSWER_KEY; }).length + 1;
+      var days = +gap.value, today = oregonToday();
+      var nextOn = days ? workdayAfter(today, days) : null;
+      var prev = a.followUp ? { on: a.followUp.on, note: a.followUp.note } : null;
+      btn.disabled = true;
+      var ins = await sb.from("contacts").insert({ application_id: a.id, kind: "call", direction: "outbound", summary: "Called, no answer" + (tries > 1 ? " (" + ordinal(tries) + " try)." : "."), template_key: NO_ANSWER_KEY, at: new Date().toISOString(), by_user_id: session.user.id, by_name: profile.name }).select("id").single();
+      btn.disabled = false;
+      if (ins.error) { notice("Could not log the call: " + errText(ins.error)); return; }
+      var contactId = ins.data.id;
+      if (nextOn) saveFollowUp(a.id, { follow_up_on: nextOn, follow_up_note: "Call again: no answer on " + fmtDay(today) + (tries > 1 ? " (" + ordinal(tries) + " try)" : "") });
+      if (selectedId === a.id) reloadContacts(a);
+      notice("Logged a call with no answer for " + a.name + (tries > 1 ? " (" + ordinal(tries) + " try)." : ".") +
+        (nextOn ? " Follow up on " + fmtDay(nextOn) + "." : "") + (tries >= 3 ? " Moving it to Not selected or Withdrawn is up to you; the reason \u201cCould not be reached\u201d fits." : ""),
+        "Undo", async function () {
+          clearNotice();
+          var del = await sb.from("contacts").delete().eq("id", contactId).select("id");
+          if (del.error || !del.data || !del.data.length) { notice("Could not undo the call: " + (del.error ? errText(del.error) : "it was already removed.")); return; }
+          if (nextOn) {
+            if (prev && prev.on >= oregonToday()) saveFollowUp(a.id, { follow_up_on: prev.on, follow_up_note: prev.note || null });
+            else saveFollowUp(a.id, { follow_up_on: null });
+          }
+          if (selectedId === a.id) reloadContacts(a);
+          if (prev && prev.on < oregonToday() && nextOn) notice("Undone. The earlier follow-up (due " + fmtDay(prev.on) + ") could not be put back because its day has passed; set a new one if it is still needed.");
+        });
+    });
+    return box;
+  }
+  async function reloadContacts(a) {
+    var r = await sb.from("contacts").select(CONTACT_COLS).eq("application_id", a.id).order("at", { ascending: false });
+    if (selectedId === a.id) renderContacts(r.data || [], r.error);
   }
   var VERDICT_LABEL = { interested: "Interested", pass: "Pass", undecided: "Undecided" };
   function renderFeedbackList(rows, error) {
