@@ -202,7 +202,12 @@ td.att a, td.att button { text-decoration: none; background: none; border: 0; pa
 .job { font-size: var(--fs-base); }
 .job .meta { font-size: var(--fs-sm); }
 .job .resp { white-space: pre-wrap; overflow-wrap: anywhere; margin: 2px 0; }
-.dups a { display: block; }
+/* Other applications from the same person, top of the drawer (2026-12-04) */
+.others { border: 1px solid var(--line); border-left: 3px solid var(--warn-ink); border-radius: var(--radius); padding: 8px 12px; margin-bottom: 14px; }
+.others h3 { margin-top: 0; }
+.others .log { margin-bottom: 0; }
+.others .meta { color: var(--mute); font-size: var(--fs-sm); }
+.others .others-note { margin-top: 2px; }
 .saving { font-size: var(--fs-xs); color: var(--faint); min-height: 16px; }
 .close { background: none; border: 1px solid var(--line-strong); border-radius: var(--radius); width: 32px; height: 32px; font-size: var(--fs-lg); line-height: 1; flex: none; }
 .hint { color: var(--faint); font-size: var(--fs-sm); }

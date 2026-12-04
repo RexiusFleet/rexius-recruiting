@@ -2378,6 +2378,23 @@ could:
 - `scripts/test-policies.sql`: five new checks (carried-over stays, averaged stays, cost inside
   and outside the spend periods, cost still hidden from HR).
 
+## What the earlier applications box created
+
+`web/` only (2026-12-04, branch `claude/applications-earlier-in-drawer`); nothing to apply or
+deploy.
+
+When the same person has other applications (same email, or same last ten phone digits, among
+the loaded applications), the drawer now opens with a box listing them, instead of a plain list
+near the bottom. Each line has the date and position (a link that opens it), whether it was
+earlier or later, the location, a ★ if it is a good lead, and the stage it ended in. Admin and
+HR also see the outcome reason, who it was sent to, a follow-up if one is set, and the latest
+note with its date, writer and how many notes there are. Managers and advertisers see date,
+position, location, stage and Sent to only, as their view allows.
+
+Checked on the local stack on 2026-12-04: a repeat applicant's drawer showed the earlier
+application as Withdrawn, Took another job, with its latest note; the link opened it, and its
+own box showed the later application.
+
 ## What the report date filters created
 
 Migration `20261204000500_report_date_ranges.sql` and `web/` (2026-12-04, branch
