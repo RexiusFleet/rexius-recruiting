@@ -355,6 +355,7 @@
   }
   function resetData() {
     apps = []; appById = {}; selectedId = null; filters = emptyFilters(); shown = SHOW_STEP; lastLoaded = null; picked = Object.create(null);
+    fresh.base = fresh.statusBase = fresh.enteredBase = null; fresh.newCount = fresh.changedCount = 0; showFresh();
     $("rows").innerHTML = ""; $("pipeline").innerHTML = ""; $("meta").textContent = "Loading…"; $("showArchived").checked = false; $("leadOnly").checked = false;
     // The next sign-in may be a different role: every page drops what it cached.
     Object.keys(pages).forEach(function (n) { if (pages[n].reset) pages[n].reset(); });
@@ -503,7 +504,7 @@
 
   // ---------- Applications ----------
   var LEAD_COLUMNS = "is_lead, lead_reason, lead_revisit_on, lead_keep_until, lead_flagged_by, lead_flagged_at";
-  var STAFF_COLUMNS = "id, jotform_submission_id, form_id, submitted_at, name, email, email_norm, phone, phone_norm, contact_purged_at, files_purged_at, city, state, location, position_text, position_id, source, source_detail, referred_by, available_start, has_resume, language, jotform_url, origin, entered_by, entered_at, " +
+  var STAFF_COLUMNS = "id, jotform_submission_id, form_id, submitted_at, imported_at, name, email, email_norm, phone, phone_norm, contact_purged_at, files_purged_at, city, state, location, position_text, position_id, source, source_detail, referred_by, available_start, has_resume, language, jotform_url, origin, entered_by, entered_at, " +
     "application_status(stage_id, assigned_to, notes, tags, stage_since, updated_at, " + LEAD_COLUMNS + "), application_files(id, storage_path, original_name, kind), status_history(to_stage_id)";
 
   // Good lead (migration 20261113000100): a flag beside the stage, with a reason, an optional
@@ -607,6 +608,7 @@
       appById = {}; apps.forEach(function (a) { appById[a.id] = a; });
       buildDupIndex();
       lastLoaded = new Date();
+      setFreshBase(rows);
     } catch (e) {
       notice("Could not load applications: " + errText(e), "Try again", loadApps);
     }
@@ -621,6 +623,71 @@
     if (drawerKind === "app") { if (selectedId && appById[selectedId]) renderDrawer(); else closeDrawer(); }
     if (currentPage && currentPage !== "applications" && pages[currentPage].appsChanged) pages[currentPage].appsChanged();
   }
+  // ---------- Live list ----------
+  // Once a minute, while the tab is visible, ask how many applications arrived since the list
+  // was loaded (and, for admin and HR, how many someone else changed). It only counts: the list
+  // itself changes when the user presses Refresh, so nothing moves under their cursor. Two
+  // head-only count requests a minute per open tab; no new connection type (the page's
+  // Content-Security-Policy allows the Supabase https address only).
+  var FRESH_EVERY_MS = 60000;
+  var fresh = { base: null, statusBase: null, enteredBase: null, newCount: 0, changedCount: 0, busy: false, last: 0 };
+  var baseTitle = document.title;
+  function maxOf(values) { var m = null; values.forEach(function (v) { if (v && (!m || v > m)) m = v; }); return m; }
+  function setFreshBase(rows) {
+    // Database timestamps from the rows themselves, never the device clock.
+    if (staff) {
+      fresh.base = maxOf(rows.map(function (r) { return r.imported_at; }));
+      fresh.statusBase = maxOf(rows.map(function (r) { var st = one(r.application_status); return st && st.updated_at; }));
+    } else {
+      fresh.base = maxOf(rows.map(function (r) { return r.submitted_at; }));
+      fresh.enteredBase = maxOf(rows.map(function (r) { return r.entered_at; }));
+    }
+    fresh.newCount = 0; fresh.changedCount = 0;
+    showFresh();
+  }
+  async function checkFresh(force) {
+    if (!session || !role || loading || fresh.busy || !lastLoaded || document.hidden) return;
+    if (!force && Date.now() - fresh.last < FRESH_EVERY_MS - 1000) return;
+    fresh.busy = true; fresh.last = Date.now();
+    try {
+      var q;
+      if (staff) {
+        q = sb.from("applications").select("id", { count: "exact", head: true });
+        if (fresh.base) q = q.gt("imported_at", fresh.base);
+      } else {
+        q = sb.from("applications_for_managers").select("id", { count: "exact", head: true });
+        // A paper application carries the date on the paper, which can be older than the newest
+        // row, so it counts as new by when it was typed in.
+        if (fresh.base) q = q.or("submitted_at.gt." + fresh.base + (fresh.enteredBase ? ",entered_at.gt." + fresh.enteredBase : ""));
+      }
+      var r = await q;
+      if (!r.error && r.count != null) fresh.newCount = fresh.base ? r.count : Math.max(0, r.count - apps.length);
+      if (staff && fresh.statusBase) {
+        // Changes by someone else: stage, notes, tags, Sent to, good lead. The insert trigger's
+        // first status row has no updated_by, so a new application is not counted twice.
+        var c = await sb.from("application_status").select("application_id", { count: "exact", head: true })
+          .gt("updated_at", fresh.statusBase).neq("updated_by", session.user.id);
+        if (!c.error && c.count != null) fresh.changedCount = c.count;
+      }
+    } catch (e) { /* offline or signed out: try again next minute */ }
+    fresh.busy = false;
+    showFresh();
+  }
+  function showFresh() {
+    var box = $("freshNote"); if (!box) return;
+    box.textContent = "";
+    var parts = [];
+    if (fresh.newCount) parts.push(fresh.newCount + (fresh.newCount === 1 ? " new application" : " new applications"));
+    if (fresh.changedCount) parts.push(fresh.changedCount + " changed by someone else");
+    box.hidden = !parts.length;
+    document.title = fresh.newCount ? "(" + fresh.newCount + ") " + baseTitle : baseTitle;
+    if (!parts.length) return;
+    box.appendChild(document.createTextNode(parts.join(" · ") + " since you loaded the list "));
+    var b = el("button", "link", "Refresh"); b.type = "button";
+    b.addEventListener("click", loadApps);
+    box.appendChild(b);
+  }
+
   function appsMeta() {
     if (!apps.length) return lastLoaded ? "No applications found." : "Loading…";
     // Archived applications are not part of the working count; they get their own tail.
@@ -1896,6 +1963,8 @@
   });
   $("exportBtn").addEventListener("click", exportCsv);
   setInterval(updateMeta, 60000);
+  setInterval(function () { checkFresh(false); }, FRESH_EVERY_MS);
+  document.addEventListener("visibilitychange", function () { if (!document.hidden) checkFresh(false); });
   window.addEventListener("hashchange", route);
   registerPage("applications", {
     show: function () { setHeader("Rexius applicants", appsMeta()); },
