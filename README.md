@@ -2424,6 +2424,26 @@ checks as their views (`is_staff()`, or `sees_spend()` for cost), and are not ca
 The count views gain only the date column at the end and are grouped by it as well; the page
 adds the rows back up. `scripts/test-policies.sql`: fifteen new checks.
 
+## What "Called, no answer" created
+
+`web/` only (2026-12-04, branch `claude/applications-no-answer`); nothing to apply or deploy.
+
+The drawer's contact log has a **Called, no answer** button beside "+ Log a contact", for admin
+and HR. One click logs an outbound call dated now ("Called, no answer.", or "(2nd try)" and so
+on when earlier no-answer calls are in the log; the entries carry `template_key = 'no_answer'`)
+and sets the application's follow-up to "Call again: no answer on <day>", replacing any
+follow-up already set. "then try again" picks the gap: tomorrow, in 2 days (the default), in a
+week, or no follow-up (the call is logged and an existing follow-up stays). A day that falls on a
+Saturday or Sunday moves to Monday. The notice that follows has **Undo**, which deletes that
+log entry and puts the earlier follow-up back (or clears it, if its day has passed). From the
+third try the notice mentions that Not selected or Withdrawn with the reason "Could not be
+reached" is available; nothing moves the stage on its own.
+
+Checked on the local stack on 2026-12-04 (a Friday): three clicks logged three calls numbered
+1st to 3rd, the follow-up became Monday Dec 7 and then Friday Dec 11 for "in a week"; Undo
+removed the second call and restored the first follow-up; "no follow-up" logged the call and
+left the follow-up alone.
+
 ## Manual steps in Supabase (do these in order)
 
 You need: a terminal with Node 22 or newer (the Supabase CLI runs through `npx`; the
