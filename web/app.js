@@ -1382,6 +1382,39 @@
     if (currentPage !== "applications") go("#/applications");
     if (appById[id]) openDrawer(id);
   }
+  // One entry per other application: date, position, earlier or later, stage, and for admin and
+  // HR the outcome reason, a due follow-up and the latest note. Managers see date, position and
+  // stage only, as the curated view allows.
+  function otherApplications(a) {
+    var box = el("div", "sec others");
+    var n = a.dups.length;
+    box.appendChild(el("h3", null, (n === 1 ? "Another application" : n + " other applications") + " from this person (same email or phone)"));
+    var ul = el("ul", "log");
+    a.dups.forEach(function (o) {
+      var li = el("li");
+      var head = el("div");
+      var link = el("a", null, fmtDate(o.when) + " · " + (o.positionText || "no position")); link.href = "#";
+      link.addEventListener("click", function (e) { e.preventDefault(); openDrawer(o.id); });
+      head.appendChild(link);
+      head.appendChild(el("span", "when", " · " + (o.when < a.when ? "earlier" : "later") + (o.location ? " · " + o.location : "")));
+      if (o.lead) { var star = el("span", "lead", " ★"); star.title = "Good lead" + (o.lead.reason ? ": " + o.lead.reason : ""); head.appendChild(star); }
+      li.appendChild(head);
+      var how = stageName(o.stageId);
+      if (staff && o.outcomeReasonId != null && reasonById[o.outcomeReasonId]) how += " · " + reasonById[o.outcomeReasonId].label;
+      if (o.assignedTo) how += " · sent to " + o.assignedTo;
+      if (staff && o.followUp) how += " · " + followText(o.followUp);
+      li.appendChild(el("div", "meta", how));
+      if (staff && o.noteLog && o.noteLog.length) {
+        var last = o.noteLog[0], text = last.body.length > 200 ? last.body.slice(0, 200).trim() + "…" : last.body;
+        var q = el("div", "note-body others-note", "“" + text + "”");
+        li.appendChild(q);
+        li.appendChild(el("div", "when", (last.carriedOver ? "Earlier notes" : "Latest note, " + fmtDate(last.at) + " · " + noteAuthor(last)) + (o.noteLog.length > 1 ? " · " + o.noteLog.length + " notes in all" : "")));
+      }
+      ul.appendChild(li);
+    });
+    box.appendChild(ul);
+    return box;
+  }
   function kv(dl, k, v, link) {
     if (!v) return;
     dl.appendChild(el("dt", null, k));
@@ -1437,6 +1470,10 @@
         body.appendChild(note);
       });
     }
+
+    // Other applications from the same person (same email or phone), at the top so what happened
+    // last time is the first thing read (2026-12-04; before, a plain list near the bottom).
+    if (a.dups && a.dups.length) body.appendChild(otherApplications(a));
 
     // Review / status
     var sec = section(body, staff ? "Review" : "Status");
@@ -1528,17 +1565,6 @@
     if (!staff && a.curated && a.curated.translation && a.curated.translation.length && window.RR && RR.summary) {
       sec = section(body, "English translation");
       RR.summary.managerTranslation(sec, a.curated.translation);
-    }
-
-    // Duplicates
-    if (a.dups && a.dups.length) {
-      sec = section(body, "Also applied (same email or phone)");
-      var dups = el("div", "dups");
-      a.dups.forEach(function (o) {
-        var link = el("a", null, fmtDate(o.when) + " — " + (o.positionText || "no position") + " (" + o.form + ", " + stageName(o.stageId) + ")");
-        link.href = "#"; link.addEventListener("click", function (e) { e.preventDefault(); openDrawer(o.id); }); dups.appendChild(link);
-      });
-      sec.appendChild(dups);
     }
 
     if (staff) {
