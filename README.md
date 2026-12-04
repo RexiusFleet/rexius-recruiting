@@ -1944,6 +1944,70 @@ employer's:
 
 To turn it on: deploy `recruiting-market-check` (command above), then merge.
 
+## What the roles change created
+
+Who sees what, as decided on 2026-12-04 (branch `claude/users-421bfb`, migrations
+`20261129000100_advertiser_role.sql` and `20261129000200_roles_costs_and_deletes.sql`). Sign-in
+is to move into the Rexius company app within weeks, so this change is about roles only; the
+temporary passwords, sign-in links and per-person two-factor stay as they are until then.
+
+| Role | What it is for |
+| --- | --- |
+| Admin | Everything, including every cost figure (ad spend, cost per applicant and per hire, what Claude costs), pipeline stages and the Users page |
+| HR | Applications, notes, offers, summaries, positions, postings, documents, exports and the reports, **without any cost figure**; may now delete applications |
+| Advertiser (new) | Runs the job ads: postings, ad spend, the spend, cost, source-by-stage and funnel reports; reads applications through `applications_for_managers` like a manager, with no notes, status changes or summaries |
+| Manager | Unchanged and parked: nobody gets it until Rexius decides who needs it and what they see |
+
+- **Ad spend is admin and advertiser.** `channel_spend` and the views `report_spend_by_channel_month`
+  and `report_cost_by_channel` check the new `recruiting.sees_spend()`. HR still adds and edits
+  postings (where a job is advertised is not a cost); `postings` writes and the source-by-stage
+  and funnel views check `recruiting.works_on_ads()` (admin, hr, advertiser). The Positions page
+  shows **Enter spend**, a posting's spend periods and the spend in the Postings line only to
+  admins and the advertiser; the Reports list shows each role only the reports it can read.
+- **Claude costs are admin only.** The usage line under a summary, the price after a
+  translation, the bulk-summary estimate, the token counts under market and national checks,
+  the prices in their hints and confirms, and the spending box on Positions show to admins
+  only. `message_translations` (usage and nothing else) becomes admin-only in the database. The
+  token and cost columns on `applicant_summaries` and `market_checks` stay readable to HR
+  through the Data API, because those rows carry the summaries and checks HR works with, and
+  the market and national checks' token columns stay readable to every role (managers and
+  advertisers read the checks too). Hiding them is a display rule; enforcing it in the database
+  would take admin-only views or column grants. These are business figures, not personal data,
+  and Andy chose the display rule on 2026-12-04.
+- **What an advertiser can open.** Like a manager, an advertiser reads every table open to "app
+  users" (positions, pay history, market and national checks, careers pages, forms, documents at
+  the manager level) and every file in `recruiting-files` a manager can: resumes and the scans of
+  paper applications under `manual/` (confirmed by Andy on 2026-12-04).
+- **HR may delete applications.** A **Delete** fold at the foot of the drawer (admin and HR) is
+  for spam, tests and duplicates; the confirm and the text there say a real applicant who was
+  not picked goes to a stage instead. Status, notes, contacts, offers, referrals, summaries and
+  file rows cascade. A before-delete trigger writes `recruiting.deleted_applications` (no name
+  or contact detail: the application id, origin, Jotform submission id, its folder in the
+  bucket, the paths its file rows named, who deleted it and when; admins can read it) and puts
+  a Jotform submission into `purged_submissions`, so the webhook and the backfill never bring it
+  back. The daily file purge now also runs for deleted applications: `recruiting-retention`
+  removes their folder and stamps `deleted_applications.files_purged_at`. Until that runs (10:40
+  UTC) the files stay in the private bucket, unlinked from anything. Deleting a single file row
+  from the browser is no longer allowed for anyone (nothing in the tracker did it, and it would
+  have left the bytes in Storage with no purge record); files go with their application or
+  through `recruiting-retention`.
+- **Users page.** The role picker offers Advertiser; **Add user** starts on HR instead of
+  Manager. `recruiting-users` accepts the new role.
+- **Tests.** `scripts/test-policies.sql` checks HR without spend or translation usage, admin
+  with both, an advertiser (made from the seed's no-profile login inside the test) with spend,
+  postings and the five reports but no table access to applications, and the deletion log.
+
+To turn it on, in this order (the page reads the new policies and role):
+
+```sh
+npm run db:migrate
+npx supabase functions deploy recruiting-retention --no-verify-jwt --project-ref hibjqcgitqtgmkurghlw
+npx supabase functions deploy recruiting-users --no-verify-jwt --project-ref hibjqcgitqtgmkurghlw
+```
+
+Then merge the pull request (that publishes `web/`). The two migrations run as two files on
+purpose: Postgres will not use an enum value in the transaction that added it.
+
 ## Manual steps in Supabase (do these in order)
 
 You need: a terminal with Node 22 or newer (the Supabase CLI runs through `npx`; the
@@ -2547,10 +2611,10 @@ on the developer's machine.
 | Sign-in | Accounts exist only when an admin creates or invites them, and a password alone reaches no data | Public signup is off (step 6). Email + password through Supabase Auth, confirmations on, then a code from an authenticator app on every sign-in: `recruiting.current_role()` is null unless the JWT says `aal2`, so a stolen or guessed password gets the "enter your code" screen and nothing else. Invite and reset links only return to addresses on the redirect allow list |
 | Hosting | The published page holds no data and no secret | GitHub Pages serves static files from `web/`; the only project-specific values are the URL and publishable key, which grant nothing (row above). A Pages site is public, so the sign-in card is visible to anyone; nothing behind it is |
 | Profile row | A login without a `recruiting.profiles` row sees nothing | Every policy calls `recruiting.current_role()`, which returns null without a profile. `scripts/test-policies.sql` checks this for every table and the curated view |
-| Role | Managers never see notes, tags, raw answers, offers, referrals, contacts or history | Managers have no select policy on those tables; they read `applications_for_managers`, which does not contain those columns |
+| Role | Managers and advertisers never see notes, tags, raw answers, offers, referrals, contacts or history; HR and advertisers see no Claude costs, and HR no ad spend | Managers and advertisers have no select policy on those tables; they read `applications_for_managers`, which does not contain those columns. `channel_spend` and the spend and cost views are admin and advertiser only (`sees_spend()`), `message_translations` admin only ("What the roles change created") |
 | Row-level security | Decides per row, on every query, for every table | Enabled in the same migration that creates each table; the test script asserts no table in `recruiting` has it off |
 | Files | Resumes, portfolios, library documents and scanned paper applications are never public | Bucket `recruiting-files` is private. A file is reachable only through a signed URL that expires in minutes, issued only to a signed-in user a storage policy allows. Library documents (`documents/` prefix) are further gated by the document's `min_role`: the storage policy requires a `recruiting.documents` row the caller may read. Scans of paper applications typed in by staff live under the `manual/` prefix with the same read rule as resumes (any user with a profile); only admin and hr can upload there, and nothing can be replaced or deleted from the browser. A scan is stored as an image only, so anything on the paper that section 5 says is never stored (SSN, licence number, date of birth, signature) must be blacked out before upload; the form says so |
-| Reports | Managers get no aggregate figures | Every `report_*` view filters on `recruiting.is_staff()` inside the view; the views carry counts, sums and dates only, never notes, answers, pay or contact details |
+| Reports | Managers get no aggregate figures | Every `report_*` view checks the caller's role inside the view: `is_staff()` for most, `sees_spend()` (admin, advertiser) for spend and cost, `works_on_ads()` (admin, hr, advertiser) for source by stage and the funnel; the views carry counts, sums and dates only, never notes, answers, pay or contact details |
 | Transport and storage | Encrypted in transit and at rest | TLS everywhere; Supabase encrypts database and storage volumes (AWS us-west-2) |
 | Contact details and files | Email, phone, resumes, portfolios and scans are held for six months, then removed (up to twelve months for an application staff flagged as a good lead, "What the good-leads change created") | A daily pg_cron job calls `recruiting.purge_contact_details()`, which nulls email, phone and their normalised forms and drops the alternate phone from `answers` on applications submitted more than six months ago that are in a terminal stage or have not changed stage in six months, stamping `contact_purged_at`. A trigger keeps a purged row purged through a `--refresh` backfill or a webhook redelivery. The same day the Edge Function `recruiting-retention` (called through pg_net with the market-check vault secret) deletes the application's files from Storage and their rows, and a trigger refuses new ones. Neither helper is callable by app users. Name, city, state, position, source, stage and history stay, so reports are unchanged; the drawer and PDF say "removed after six months" ("What the contact-retention change created") |
 | Never stored | SSNs, bank details, dates of birth, government IDs, wages, signed offer letters, driver licence numbers and expiry dates, signatures, initials, street addresses | No column exists for them; the importer drops the licence number and expiry, signature, initials and street-address answers before writing `answers` (CLAUDE.md section 5); only the applicant's city and state are kept. The licence class or type is kept (since 2026-10-28; many roles need a CDL) and the importer drops it when it looks like a number. The test script and the backfill tests assert none of the rest remain. Offers (Phase 7) have no pay field; positions hold only the advertised range |

@@ -1,5 +1,4 @@
-/* Reports page (Phase 7). Each report reads one recruiting.report_* view (staff only: the views
- * return no rows to managers, and app.js hides the page from them), renders it as a table with
+/* Reports page (Phase 7). Each report reads one recruiting.report_* view, renders it as a table with
  * a bar on the column that matters, and exports the table as CSV. Pivots (source x stage,
  * month x location) are done here from the long-format views.
  *
@@ -7,6 +6,11 @@
  * (`load`), because the figures that matter for runs since 2026-12-03 are worked out in the
  * browser by market-report.js (payModel) from each run's stored comparison. A report with
  * `filter` gets a menu above the table that narrows the rows (and the CSV) to one value.
+ *
+ * Who sees which report (2026-12-04; the views enforce it, the list only hides what would come
+ * back empty): `who: "spend"` (spend, cost per applicant and hire) is for admins and advertisers;
+ * `who: "ads"` (source by stage, the funnels) for admins, HR and advertisers; the rest for admins
+ * and HR. Managers have no Reports page.
  */
 (function () {
   "use strict";
@@ -18,7 +22,7 @@
 
   // Column: { key, label, num (right-align, number format), bar (draw a bar relative to the max), fmt(value, row) }
   var REPORTS = [
-    { key: "source-stage", title: "Applications by source and stage", view: "report_applications_by_source_stage",
+    { key: "source-stage", who: "ads", title: "Applications by source and stage", view: "report_applications_by_source_stage",
       desc: "Where applicants heard about the job (as answered on the form) against the stage each is in now.",
       build: function (rows) { return pivot(rows, "source", "stage_name", "applications", { allCols: stageNames(false), rowLabel: "Source", totalBar: true, desc: true }); } },
     { key: "time-in-stage", title: "Time in stage", view: "report_time_in_stage", order: "sort_order",
@@ -31,16 +35,16 @@
         { key: "currently_in_stage", label: "In it now", num: true },
         { key: "avg_days_so_far", label: "Avg days so far", num: true }
       ] },
-    { key: "spend", title: "Spend by channel by month", view: "report_spend_by_channel_month",
+    { key: "spend", who: "spend", title: "Spend by channel by month", view: "report_spend_by_channel_month",
       desc: "Hand-entered spend per channel, by the month each period starts in. Enter figures on the Positions page under each posting.",
       build: function (rows) { rows.forEach(function (r) { r.channel_label = CHANNEL_LABEL[r.channel] || r.channel; r.month_label = monthLabel(r.month); }); return pivot(rows, "month_label", "channel_label", "spend", { rowLabel: "Month", money: true, totalBar: true, sortRowsBy: "month", desc: true, rowSortKey: function (r) { return r.month; } }); } },
-    { key: "funnel-position", title: "Funnel by position", view: "report_position_funnel",
+    { key: "funnel-position", who: "ads", title: "Funnel by position", view: "report_position_funnel",
       desc: "How many applications per position reached each stage (someone interviewed and then not selected still counts as interviewed). Rows with no position are applications nothing matched.",
       build: function (rows) { rows.forEach(function (r) { r.pos_label = (r.position_title || "(no matched position)") + " · " + r.location + (r.position_status && r.position_status !== "open" ? " (" + STATUS_LABEL[r.position_status] + ")" : ""); }); return pivot(rows, "pos_label", "stage_name", "applications", { allCols: stageNames(true), rowLabel: "Position", noTotal: true, barCol: "first", sortRowsBy: "first", desc: true }); } },
-    { key: "funnel-source", title: "Funnel by source", view: "report_position_funnel",
+    { key: "funnel-source", who: "ads", title: "Funnel by source", view: "report_position_funnel",
       desc: "Source quality: of the applicants from each source, how many reached each stage.",
       build: function (rows) { return pivot(rows, "source", "stage_name", "applications", { allCols: stageNames(true), rowLabel: "Source", noTotal: true, barCol: "first", sortRowsBy: "first", desc: true, pct: true }); } },
-    { key: "cost", title: "Cost per applicant and per hire by channel", view: "report_cost_by_channel",
+    { key: "cost", who: "spend", title: "Cost per applicant and per hire by channel", view: "report_cost_by_channel",
       desc: "Total entered spend per channel divided by the applicants whose source maps to that channel, and by the hires among them. Channels with no spend entered show no cost.",
       columns: [
         { key: "channel", label: "Channel", fmt: function (v) { return CHANNEL_LABEL[v] || v; } },
@@ -98,13 +102,21 @@
     show: show,
     hide: function () {},
     appsChanged: function () { if (current && document.body.dataset.page === "reports") open(current); },
-    reset: function () { current = null; lastTable = null; }
+    reset: function () { current = null; lastTable = null; $("reportList").innerHTML = ""; }
   });
 
+  function allowed(r) {
+    var st = RR.state();
+    if (r.who === "spend") return st.seesSpend;
+    if (r.who === "ads") return st.adsWork;
+    return st.staff;
+  }
   function show(param) {
-    RR.setHeader("Reports", "From the report views in the database; staff only.");
-    var list = $("reportList"); if (!list.children.length) REPORTS.forEach(function (r) { var b = el("button", "rbtn", r.title); b.type = "button"; b.dataset.key = r.key; b.addEventListener("click", function () { RR.go("#/reports/" + r.key); }); list.appendChild(b); });
-    var key = param && REPORTS.some(function (r) { return r.key === param; }) ? param : REPORTS[0].key;
+    var mine = REPORTS.filter(allowed);
+    RR.setHeader("Reports", "From the report views in the database." + (RR.state().seesSpend ? "" : " Ad spend and cost reports are for admins and the advertiser."));
+    var list = $("reportList"); if (!list.children.length) mine.forEach(function (r) { var b = el("button", "rbtn", r.title); b.type = "button"; b.dataset.key = r.key; b.addEventListener("click", function () { RR.go("#/reports/" + r.key); }); list.appendChild(b); });
+    if (!mine.length) return;
+    var key = param && mine.some(function (r) { return r.key === param; }) ? param : mine[0].key;
     open(key);
   }
   // Always re-reads the view: the numbers change with every stage change, offer or spend row.

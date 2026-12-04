@@ -63,7 +63,7 @@
 import { createClient, type SupabaseClient, type User } from "npm:@supabase/supabase-js@2.118.0";
 
 const FUNCTION = "recruiting-users";
-const ROLES = ["admin", "hr", "manager"] as const;
+const ROLES = ["admin", "hr", "advertiser", "manager"] as const;
 type Role = typeof ROLES[number];
 const DEFAULT_SITES = [
   "https://rexiusfleet.github.io/rexius-recruiting/",
@@ -217,7 +217,7 @@ async function invite(admin: SupabaseClient, body: Json, selfId: string): Promis
   const role = body.role;
   if (!email) throw new Refused(400, "Enter a valid email address.");
   if (!name) throw new Refused(400, "Enter the person's name.");
-  if (!isRole(role)) throw new Refused(400, "Pick a role: admin, hr or manager.");
+  if (!isRole(role)) throw new Refused(400, "Pick a role: admin, hr, advertiser or manager.");
   const redirectTo = siteFor(body.redirect_to);
   const byLink = body.delivery === "link";
   const byPassword = body.delivery === "password";
@@ -286,7 +286,7 @@ async function update(admin: SupabaseClient, body: Json, selfId: string): Promis
     patch.name = name;
   }
   if (body.role !== undefined) {
-    if (!isRole(body.role)) throw new Refused(400, "Pick a role: admin, hr or manager.");
+    if (!isRole(body.role)) throw new Refused(400, "Pick a role: admin, hr, advertiser or manager.");
     if (p.user_id === selfId && body.role !== "admin") {
       throw new Refused(409, "You cannot take away your own admin role. Ask another admin to do it.");
     }

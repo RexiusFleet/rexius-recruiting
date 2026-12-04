@@ -116,7 +116,7 @@
       spanish = r.translation;
       var before = placeholders(current.body).join(" "), after = placeholders(spanish).join(" ");
       show();
-      status.textContent = "Translated by Claude (" + r.cost + "). Read it over before you send it." +
+      status.textContent = "Translated by Claude" + (r.cost ? " (" + r.cost + ")" : "") + ". Read it over before you send it." +
         (before !== after ? " The translation changed a placeholder in braces, so check the names and details in it." : "");
     });
 

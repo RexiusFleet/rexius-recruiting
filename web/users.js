@@ -14,7 +14,7 @@
   var FN = "recruiting-users";
   // The tracker sends email (invites, re-sends) only when config.js says so; off in the testing window.
   var EMAIL = !!(window.RECRUITER_CONFIG || {}).emailSignIn;
-  var ROLE_LABEL = { admin: "Admin", hr: "HR", manager: "Manager" };
+  var ROLE_LABEL = { admin: "Admin", hr: "HR", advertiser: "Advertiser", manager: "Manager" };
 
   var users = [], loaded = false, busy = false;
 
@@ -46,9 +46,11 @@
     render();
   }
   function metaLine() {
-    var n = { admin: 0, hr: 0, manager: 0 }, pending = 0;
-    users.forEach(function (u) { n[u.role]++; if (!u.accepted) pending++; });
-    var parts = [users.length + (users.length === 1 ? " user" : " users"), n.admin + " admin", n.hr + " HR", n.manager + (n.manager === 1 ? " manager" : " managers")];
+    var n = { admin: 0, hr: 0, advertiser: 0, manager: 0 }, pending = 0;
+    users.forEach(function (u) { n[u.role] = (n[u.role] || 0) + 1; if (!u.accepted) pending++; });
+    var parts = [users.length + (users.length === 1 ? " user" : " users"), n.admin + " admin", n.hr + " HR"];
+    if (n.advertiser) parts.push(n.advertiser + (n.advertiser === 1 ? " advertiser" : " advertisers"));
+    if (n.manager) parts.push(n.manager + (n.manager === 1 ? " manager" : " managers"));
     if (pending) parts.push(pending + " invite" + (pending === 1 ? "" : "s") + " not yet accepted");
     return parts.join(" · ");
   }
@@ -86,7 +88,7 @@
       // Role: inline select, like the stage select on the applications list.
       var tdRole = el("td");
       var sel = el("select"); sel.setAttribute("aria-label", "Role for " + u.name);
-      ["admin", "hr", "manager"].forEach(function (r) { var o = el("option", null, ROLE_LABEL[r]); o.value = r; if (r === u.role) o.selected = true; sel.appendChild(o); });
+      ["admin", "hr", "advertiser", "manager"].forEach(function (r) { var o = el("option", null, ROLE_LABEL[r]); o.value = r; if (r === u.role) o.selected = true; sel.appendChild(o); });
       if (u.is_self) { sel.disabled = true; sel.title = "Another admin can change your role."; }
       else if (u.role === "admin" && lastAdmin) { sel.disabled = true; sel.title = "The tracker must keep at least one admin."; }
       sel.addEventListener("change", function () { changeRole(u, sel); });
@@ -134,8 +136,10 @@
   // ---------- Actions ----------
   async function changeRole(u, sel) {
     var to = sel.value;
-    var msg = "Make " + u.name + " " + { admin: "an admin", hr: "HR", manager: "a manager" }[to] + "?";
-    if (to === "admin") msg += " Admins can invite and remove users, including other admins.";
+    var msg = "Make " + u.name + " " + { admin: "an admin", hr: "HR", advertiser: "the advertiser", manager: "a manager" }[to] + "?";
+    if (to === "admin") msg += " Admins can invite and remove users, including other admins, and see every cost figure.";
+    if (to === "hr") msg += " HR works on applications, positions and reports, but sees no ad spend or other cost figures.";
+    if (to === "advertiser") msg += " The advertiser runs the job ads: postings, spend and the cost reports. They read applications without notes and cannot change them.";
     if (to === "manager") msg += " Managers are read only and do not see notes, offers, summaries or reports.";
     if (!confirm(msg)) { sel.value = u.role; return; }
     sel.disabled = true;
@@ -209,7 +213,7 @@
   // ---------- Invite ----------
   function openInvite() {
     $("inviteError").textContent = "";
-    $("inviteEmail").value = ""; $("inviteName").value = ""; $("inviteRole").value = "manager";
+    $("inviteEmail").value = ""; $("inviteName").value = ""; $("inviteRole").value = "hr";
     $("inviteSave").disabled = false;
     var d = document.querySelector('input[name="inviteDelivery"][value="password"]'); if (d) d.checked = true;
     $("inviteEmailChoice").hidden = !EMAIL; $("inviteMfa").checked = true;

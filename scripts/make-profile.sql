@@ -2,7 +2,7 @@
 --
 -- The auth user must already exist: Dashboard -> Authentication -> Users -> Invite user (sends
 -- the email) or Add user. Run this in Dashboard -> SQL Editor after changing the three values on
--- the first `select` line. the third value is one of admin, hr, manager. Re-running for the same email
+-- the first `select` line. the third value is one of admin, hr, advertiser, manager (CLAUDE.md section 7; manager is parked). Re-running for the same email
 -- updates the role and name; it never creates a second row. scripts/make-admin.sql is the same
 -- with the role fixed to admin.
 
