@@ -2312,6 +2312,38 @@ Checked on the local stack on 2026-12-04: moving an application to Withdrawn sho
 box with both groups, picking "Could not be reached" saved with the name and date and appeared
 in the filter, and moving it back to Reviewed cleared it; 398 policy checks pass.
 
+## What the outcome reasons report created
+
+Migration `20261204000300_report_outcome_reasons.sql` and `web/` (2026-12-04, branch
+`claude/reports-8df894`). Apply the migration with `npm run db:migrate` before the `web/` change
+merges, because the published Reports page lists the new reports as soon as it is live; no
+function to deploy.
+
+Two reports on the Reports page, admin and HR only (the view returns no rows to advertisers,
+managers or anyone without a profile), over the reasons staff pick in the drawer
+("What the outcome reasons created"):
+
+- **View** `recruiting.report_outcome_reasons`: one row per outcome stage (Not selected,
+  Withdrawn), reason, Oregon month, position and location, with a count. `side` is `rexius`,
+  `applicant` or `none` (no reason picked). `month` is the month of `stage_since`, when the
+  application reached its outcome. `since_reasons` is true when the outcome is on or after
+  2026-12-04 (the day reasons could first be picked) or a reason has been picked anyway. Counts
+  only; no names, contact details, notes or answers.
+- **Outcome reasons**: one line per reason, grouped into our decision, the applicant's decision
+  and not recorded, with a subtotal for each side, a column per outcome stage, the total and its
+  share of all outcomes shown. Menus above the table narrow it by outcomes (since reasons began,
+  the default, or all), month, location and position; the totals and shares follow the choice,
+  and so does the CSV. The note under the table gives the share with no reason recorded.
+- **Outcome reasons by position**: one line per position with outcomes split into our decision,
+  the applicant's decision and not recorded, the share not recorded and the most common reason.
+  Same menus without the position one.
+- Outcomes from before 2026-12-04 are left out by default: they could not have a reason, so
+  counting them would make "Not recorded" measure the date the box appeared rather than whether
+  staff use it. Pick **All, including earlier ones** to see them.
+- `scripts/test-policies.sql`: eleven checks (counts by side and stage, outcome stages only, the
+  `since_reasons` rule and Oregon month, admin and HR see it, advertiser, manager and no profile
+  get nothing, no personal columns); the report-view count check is now nine.
+
 ## Manual steps in Supabase (do these in order)
 
 You need: a terminal with Node 22 or newer (the Supabase CLI runs through `npx`; the

@@ -494,9 +494,9 @@ rollback;
 
 -- ----- Phase 7: report views -----------------------------------------------------------------
 begin;
-select pg_temp.check('schema: eight report_* views, all security_barrier',
+select pg_temp.check('schema: nine report_* views, all security_barrier',
   (select count(*) from pg_views v join pg_class c on c.relname = v.viewname join pg_namespace n on n.oid = c.relnamespace and n.nspname = v.schemaname
-   where v.schemaname = 'recruiting' and v.viewname like 'report\_%' and c.reloptions::text like '%security_barrier=true%') = 8);
+   where v.schemaname = 'recruiting' and v.viewname like 'report\_%' and c.reloptions::text like '%security_barrier=true%') = 9);
 select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
 select pg_temp.check('hr: source/stage report counts every seeded application', (select sum(applications) from recruiting.report_applications_by_source_stage) = 5);
 select pg_temp.check('hr: time in stage has a row per stage (eight plus Archived)', (select count(*) from recruiting.report_time_in_stage) = 9);
@@ -1883,4 +1883,49 @@ select pg_temp.check('reasons: manager reads no list', (select count(*) from rec
 reset role;
 select pg_temp.check('reasons: the manager view carries no reason column',
   not exists (select 1 from information_schema.columns where table_schema = 'recruiting' and table_name = 'applications_for_managers' and column_name like 'outcome_reason%'));
+rollback;
+
+-- ----- Outcome reasons report (20261204000300) -----------------------------------------------
+-- report_outcome_reasons: counts of applications in Not selected or Withdrawn per reason, side
+-- ('none' = not recorded) and month; admin and HR only. since_reasons is false only for an
+-- outcome from before 2026-12-04 with no reason picked.
+begin;
+create temp table t_out (n bigint) on commit drop;
+grant all on t_out to authenticated;
+select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
+insert into t_out select coalesce(sum(applications), 0) from recruiting.report_outcome_reasons;
+update recruiting.application_status set stage_id = 8 where application_id = pg_temp.app(1);
+update recruiting.application_status set outcome_reason_id = 8 where application_id = pg_temp.app(1);
+update recruiting.application_status set stage_id = 7 where application_id = pg_temp.app(2);
+select pg_temp.check('outcome report: hr sees both new outcomes',
+  (select sum(applications) from recruiting.report_outcome_reasons) = (select n + 2 from t_out));
+select pg_temp.check('outcome report: the picked reason is counted on the applicant side under Withdrawn',
+  (select sum(applications) from recruiting.report_outcome_reasons where reason_id = 8 and side = 'applicant' and stage_name = (select name from recruiting.stages where id = 8)) >= 1);
+select pg_temp.check('outcome report: no reason is side none',
+  (select sum(applications) from recruiting.report_outcome_reasons where side = 'none' and reason_id is null) >= 1);
+select pg_temp.check('outcome report: only outcome stages (never Hired, Archived or a pipeline stage)',
+  not exists (select 1 from recruiting.report_outcome_reasons r join recruiting.stages s on s.id = r.stage_id where not s.is_terminal or s.is_hired or s.is_archive));
+reset role;
+select set_config('request.jwt.claims', '', true);
+update recruiting.application_status set stage_since = timestamptz '2026-11-20 12:00-08' where application_id in (pg_temp.app(1), pg_temp.app(2));
+select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
+select pg_temp.check('outcome report: an earlier outcome with a reason still counts as since reasons began',
+  (select bool_and(since_reasons) from recruiting.report_outcome_reasons where reason_id = 8 and month = date '2026-11-01'));
+select pg_temp.check('outcome report: an earlier outcome with no reason is before reasons began, in its Oregon month',
+  (select sum(applications) from recruiting.report_outcome_reasons where side = 'none' and not since_reasons and month = date '2026-11-01') >= 1);
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+select pg_temp.check('outcome report: admin sees it too', (select sum(applications) from recruiting.report_outcome_reasons) = (select n + 2 from t_out));
+select pg_temp.as_user('33333333-3333-3333-3333-333333333333');
+select pg_temp.check('outcome report: manager gets no rows', (select count(*) from recruiting.report_outcome_reasons) = 0);
+reset role;
+select set_config('request.jwt.claims', '', true);
+insert into recruiting.profiles (user_id, role, name) values ('44444444-4444-4444-4444-444444444444', 'advertiser', 'Ad Person');
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+select pg_temp.check('outcome report: advertiser gets no rows', (select count(*) from recruiting.report_outcome_reasons) = 0);
+select pg_temp.as_user('55555555-5555-5555-5555-555555555555');
+select pg_temp.check('outcome report: no profile gets no rows', (select count(*) from recruiting.report_outcome_reasons) = 0);
+reset role;
+select pg_temp.check('outcome report: no name, email, note or answer column',
+  not exists (select 1 from information_schema.columns where table_schema = 'recruiting' and table_name = 'report_outcome_reasons'
+              and column_name in ('name', 'email', 'phone', 'notes', 'answers', 'application_id')));
 rollback;
