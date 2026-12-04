@@ -118,6 +118,8 @@ button:disabled { cursor: default; opacity: .55; }
 
 .list { min-width: 0; padding: 0 0 40px; }
 .list-head { display: flex; justify-content: space-between; align-items: center; padding: 10px 24px; color: var(--mute); font-size: var(--fs-sm); gap: 12px; flex-wrap: wrap; }
+.list-head .fresh { color: var(--ink); font-weight: 600; margin-right: auto; }
+.list-head .fresh[hidden] { display: none; }
 .list-head select { padding: var(--field-pad-sm); border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--panel); }
 table { width: 100%; border-collapse: collapse; }
 th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--line); vertical-align: middle; }

@@ -2101,6 +2101,33 @@ Checked on the local stack on 2026-12-04: the two filters, a two-application mov
 `status_history` rows written under the HR user, unticking on a narrowed search, and the phone
 layout.
 
+## What the live list created
+
+`web/` only (2026-12-04, branch `claude/applications-live-list`); nothing to apply or deploy.
+
+The Applications list used to change only when someone pressed Refresh, with "updated 10 min
+ago" as the only hint. Now, once a minute while the tab is visible, the tracker asks the database
+two counting questions and, when either answer is not zero, shows a line above the table, for
+example "2 new applications · 1 changed by someone else since you loaded the list", with a
+**Refresh** button; the browser tab's title starts with "(2)". The list itself does not move
+until Refresh is pressed, so a row never shifts under someone's cursor or loses a half-typed
+note.
+
+- **New** counts applications imported after the newest one in the loaded list (by
+  `imported_at`; for managers and advertisers, by `submitted_at`, or `entered_at` for a paper
+  application with an older date on it).
+- **Changed by someone else** (admin and HR) counts status rows another user updated after the
+  newest one loaded: stage, notes, tags, Sent to and the good-lead flag. A user's own edits are
+  never counted. Deletions are not counted; they show at the next Refresh.
+- **Cost.** Two count-only requests a minute per open, visible tab; a hidden tab asks nothing
+  until it is shown again. Polling was chosen over Supabase Realtime because Realtime would need
+  the tables added to its publication, a websocket address in the page's Content-Security-Policy,
+  and does not serve the manager view.
+
+Checked on the local stack on 2026-12-04 as HR (one new application and one note changed by
+another user; Refresh clears the line and the title; the user's own stage change not counted)
+and as a manager (one new application).
+
 ## Manual steps in Supabase (do these in order)
 
 You need: a terminal with Node 22 or newer (the Supabase CLI runs through `npx`; the
