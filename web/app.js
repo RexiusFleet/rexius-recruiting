@@ -1292,6 +1292,27 @@
       stages.forEach(function (s) { var o = el("option", null, s.name); o.value = String(s.id); sel.appendChild(o); });
       sel.value = keep;
     }
+    showBulkReason();
+  }
+  // Reason with a bulk move (2026-12-04): when the chosen stage is an outcome stage (Not
+  // selected, Withdrawn), the bar offers the same reason list as the drawer. The moved
+  // applications get it; selected applications already in that stage get it only if they have
+  // none, so a reason someone picked one at a time is never replaced. "Not recorded" moves them
+  // and leaves reasons as they are. The database checks the reason as for a single change.
+  function showBulkReason() {
+    var stageId = parseInt($("appBulkStage").value, 10);
+    var on = isOutcomeStage(stageId) && reasons.some(function (x) { return x.is_active; });
+    $("appBulkReasonBox").hidden = !on;
+    var sel = $("appBulkReason");
+    if (on && !sel.options.length) {
+      var none = el("option", null, "Not recorded"); none.value = ""; sel.appendChild(none);
+      ["rexius", "applicant"].forEach(function (side) {
+        var g = el("optgroup"); g.label = SIDE_LABEL[side];
+        reasons.filter(function (x) { return x.side === side && x.is_active; }).forEach(function (x) { var o = el("option", null, x.label); o.value = String(x.id); g.appendChild(o); });
+        if (g.children.length) sel.appendChild(g);
+      });
+    }
+    if (!on) sel.value = "";
   }
   function pickAllShown(on) {
     var visible = sortRows(applyFilters()).slice(0, shown);
@@ -1302,28 +1323,49 @@
   async function bulkMove() {
     var stageId = parseInt($("appBulkStage").value, 10);
     if (!stageById[stageId]) { notice("Pick the stage to move the selected applications to."); return; }
-    var ids = Object.keys(picked).filter(function (id) { return appById[id] && appById[id].stageId !== stageId; });
-    var already = Object.keys(picked).length - ids.length;
-    if (!ids.length) { notice("The selected applications are already in " + stageName(stageId) + "."); return; }
-    if (!confirm("Move " + ids.length + (ids.length === 1 ? " application" : " applications") + " to " + stageName(stageId) + "?" + (already ? " (" + already + " already there stay as they are.)" : "") + "\n\nEach one gets its own line in the stage history. To undo, move them back the same way.")) return;
+    var reasonId = isOutcomeStage(stageId) && $("appBulkReason").value ? parseInt($("appBulkReason").value, 10) : null;
+    var reason = reasonId != null ? reasonById[reasonId] : null;
+    var all = Object.keys(picked).filter(function (id) { return appById[id]; });
+    var ids = all.filter(function (id) { return appById[id].stageId !== stageId; });
+    var there = all.filter(function (id) { return appById[id].stageId === stageId; });
+    var fill = reason ? there.filter(function (id) { return appById[id].outcomeReasonId == null; }) : [];
+    var kept = there.length - fill.length;
+    if (!ids.length && !fill.length) { notice("The selected applications are already in " + stageName(stageId) + (reason ? " with a reason" : "") + "."); return; }
+    var lines = [];
+    if (ids.length) lines.push("Move " + ids.length + (ids.length === 1 ? " application" : " applications") + " to " + stageName(stageId) + (reason ? ", reason \u201c" + reason.label + "\u201d" : "") + "?");
+    if (fill.length) lines.push((ids.length ? "Also give " : "Give ") + fill.length + " already in " + stageName(stageId) + " without a reason the reason \u201c" + reason.label + "\u201d" + (ids.length ? "." : "?"));
+    if (kept) lines.push(kept + " already there " + (reason ? "with a reason keep theirs." : "stay as they are."));
+    if (ids.length) lines.push("\nEach move gets its own line in the stage history. To undo, move them back the same way.");
+    if (!confirm(lines.join("\n"))) return;
     var btn = $("appBulkApply"); btn.disabled = true; btn.textContent = "Moving…";
-    var moved = 0, failed = null;
-    for (var i = 0; i < ids.length && !failed; i += 100) {
-      var chunk = ids.slice(i, i + 100);
-      var r = await sb.from("application_status").update({ stage_id: stageId, updated_by: session.user.id }).in("application_id", chunk).select(STATUS_BACK);
-      if (r.error) { failed = r.error; break; }
-      (r.data || []).forEach(function (row) {
-        var a = appById[row.application_id]; if (!a) return;
-        a.stageId = stageId; a.stageSince = new Date(); a.statusAt = row.updated_at;
-        delete picked[a.id]; moved++;
-      });
+    var moved = 0, given = 0, failed = null;
+    async function run(list, patch, onRow) {
+      for (var i = 0; i < list.length && !failed; i += 100) {
+        var r = await sb.from("application_status").update(patch).in("application_id", list.slice(i, i + 100)).select(STATUS_BACK + ", " + REASON_COLUMNS);
+        if (r.error) { failed = r.error; break; }
+        (r.data || []).forEach(function (row) {
+          var a = appById[row.application_id]; if (!a) return;
+          a.statusAt = row.updated_at; a.outcomeReasonId = row.outcome_reason_id;
+          a.outcomeReasonBy = row.outcome_reason_set_by; a.outcomeReasonAt = row.outcome_reason_set_at ? new Date(row.outcome_reason_set_at) : null;
+          onRow(a); delete picked[a.id];
+        });
+      }
     }
+    var movePatch = { stage_id: stageId, updated_by: session.user.id };
+    if (reason) movePatch.outcome_reason_id = reasonId;
+    await run(ids, movePatch, function (a) { a.stageId = stageId; a.stageSince = new Date(); moved++; });
+    if (fill.length) await run(fill, { outcome_reason_id: reasonId, updated_by: session.user.id }, function () { given++; });
+    there.forEach(function (id) { if (!fill.length || fill.indexOf(id) < 0) delete picked[id]; });
     btn.disabled = false; btn.textContent = "Move";
-    render(); if (selectedId && appById[selectedId]) renderDrawer();
-    if (failed) notice("Moved " + moved + " of " + ids.length + ". The rest were not moved: " + errText(failed), "Reload", loadApps);
-    else if (moved < ids.length) notice("Moved " + moved + " of " + ids.length + ". The others may have been removed, or your access has changed.", "Reload", loadApps);
-    else { picked = Object.create(null); render(); var done = "Moved " + moved + (moved === 1 ? " application" : " applications") + " to " + stageName(stageId) + ".";
-      notice(done); setTimeout(function () { if ($("noticeText").textContent === done) clearNotice(); }, 6000); }
+    buildFilterOptions(); render(); if (selectedId && appById[selectedId]) renderDrawer();
+    var want = ids.length + fill.length, got = moved + given;
+    var rq = reason ? "\u201c" + reason.label + "\u201d" : "";
+    var said = (moved ? "Moved " + moved + (moved === 1 ? " application" : " applications") + " to " + stageName(stageId) + (reason ? " with the reason " + rq : "") : "") +
+      (given ? (moved ? ", and gave it to " + given + " already there" : "Gave " + given + (given === 1 ? " application" : " applications") + " already in " + stageName(stageId) + " the reason " + rq) : "") + ".";
+    if (failed) notice(said.replace(/\.$/, "") + ". " + (want - got) + " were not changed: " + errText(failed), "Reload", loadApps);
+    else if (got < want) notice(said.replace(/\.$/, "") + ". " + (want - got) + " were not changed; they may have been removed, or your access has changed.", "Reload", loadApps);
+    else { picked = Object.create(null); render();
+      notice(said); setTimeout(function () { if ($("noticeText").textContent === said) clearNotice(); }, 6000); }
   }
 
   // ---------- Drawer ----------
@@ -2395,6 +2437,7 @@
   $("pickAll").addEventListener("change", function () { pickAllShown(this.checked); });
   $("appBulkClear").addEventListener("click", function () { pickAllShown(false); });
   $("appBulkApply").addEventListener("click", bulkMove);
+  $("appBulkStage").addEventListener("change", showBulkReason);
   $("toggleFilters").addEventListener("click", function () { $("filters").classList.toggle("open"); });
   // Header "More" menu. Only narrow screens show the toggle (styles.css); wide screens show the items as plain buttons.
   var moreMenu = $("moreMenu"), menuBtn = $("menuBtn");

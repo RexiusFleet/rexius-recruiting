@@ -2444,6 +2444,29 @@ Checked on the local stack on 2026-12-04 (a Friday): three clicks logged three c
 removed the second call and restored the first follow-up; "no follow-up" logged the call and
 left the follow-up alone.
 
+## What the reason with a bulk move created
+
+`web/` only (2026-12-04, branch `claude/applications-bulk-reason`); nothing to apply or deploy.
+
+When the bulk bar's "Move to" is an outcome stage (Not selected, Withdrawn: terminal, not a hire,
+not Archived), a **Reason** list appears beside it, the same active reasons as the drawer
+grouped by whose decision it was, starting at "Not recorded". With a reason picked:
+
+- selected applications in another stage move and get the reason, in the same update;
+- selected applications already in that stage without a reason get it (no stage history line,
+  since the stage does not change);
+- selected applications already in that stage with a reason keep theirs, so a reason picked one
+  at a time is never replaced.
+
+The confirm says how many fall in each group, and the notice afterwards says what was done.
+"Not recorded" moves applications as before and leaves reasons alone. Moving to any other stage
+hides the list, and the database clears the reason of anything moved out of an outcome stage.
+
+Checked on the local stack on 2026-12-04: four selected (two in Applied, one in Not selected
+without a reason, one with "Pay"), moved to Not selected with "Could not be reached": the two
+moved with the reason, the third got it, the fourth kept "Pay"; a move to Withdrawn with "Took
+another job" set it; a move back to Applied hid the list and cleared the reason.
+
 ## Manual steps in Supabase (do these in order)
 
 You need: a terminal with Node 22 or newer (the Supabase CLI runs through `npx`; the
