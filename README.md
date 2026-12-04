@@ -2544,6 +2544,37 @@ Checked on the local stack on 2026-12-04: "job fair," added to three selected ap
 already tagged "Job fair", added "Job fair" to the other two; "JOB FAIR" removed it from the one
 of two selected that had it; the Tags filter counts followed.
 
+## What the Applications review fixes of 2026-12-04 changed
+
+`web/` and `scripts/test-policies.sql` only (2026-12-04, branch `claude/applications-review-fixes`);
+nothing to apply or deploy. Fixes from a review of the day's Applications changes (PRs 96 to 110):
+
+- **Unchanged dates out of range save again.** The follow-up and interview forms check dates
+  themselves instead of leaving it to the browser, whose lower limit refused an overdue follow-up
+  (or an interview over 30 days old) when only "What to do" or "Where" changed. The database
+  rules are unchanged.
+- **The right contact log after logging a contact.** The log reloads only into the drawer of
+  the application it belongs to, so J/K during the reload can no longer show one applicant's
+  log, or no-answer count, on another.
+- **"Called, no answer" numbers tries like the list.** The "(2nd try)" in the entry, the
+  follow-up note and the notice now count only no-answer calls since the last other contact,
+  the same count as the "2 tries" badge.
+- **A note cannot be added twice.** The draft is taken when Add note is pressed, so a drawer
+  redrawn while the note saves (another save finishing) shows an empty box and then the note,
+  rather than the same text waiting to be added again.
+- **A bulk stage move waits** for a reason or stage save still running in the drawer for any of
+  the selected applications, so the single save cannot land afterwards and undo it.
+- **The bulk reason list follows the reasons** when they change during the visit, keeping the
+  choice where it still exists.
+
+`scripts/test-policies.sql`: the notes check "the time stays" now backdates the note first so it
+can fail, and the follow-up and interview checks now also confirm that an unrelated update, or a
+spoofed who-and-when with the date unchanged, keeps the stamps (two new checks).
+
+Known and left as is: a contact or note edit that is open in the drawer is lost if another save
+for the same application redraws the drawer at that moment (for example within a second of
+"Called, no answer" setting the follow-up).
+
 ## Manual steps in Supabase (do these in order)
 
 You need: a terminal with Node 22 or newer (the Supabase CLI runs through `npx`; the
