@@ -1725,7 +1725,7 @@ rollback;
 -- ----- Notes as a log (20261201000100) ------------------------------------------------------
 -- application_notes: admin and HR read and add notes; the author and time come from the session;
 -- only the writer corrects or deletes a note, and only for 24 hours; only the text can change;
--- advertisers, managers, password-only sessions and anon read nothing; the old box stays empty.
+-- advertisers, managers, password-only sessions and anon read nothing; the old column is gone (20261204000100).
 begin;
 select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
 insert into recruiting.application_notes (application_id, body, created_by, author_name, created_at, carried_over)
@@ -1745,16 +1745,8 @@ update recruiting.application_notes set body = 'Changed by admin.' where body = 
 delete from recruiting.application_notes where body = 'Called back, prefers afternoons.';
 select pg_temp.check('notes: nobody changes or deletes someone else''s note',
   (select count(*) from recruiting.application_notes where body = 'Called back, prefers afternoons.') = 1);
-savepoint sp;
-do $$ begin
-  update recruiting.application_status set notes = 'Old box.' where application_id = pg_temp.app(1);
-  raise notice 'UNEXPECTED: the old notes box took text';
-exception when check_violation then
-  raise notice 'expected: %', sqlerrm;
-end $$;
-rollback to sp;
-select pg_temp.check('notes: the old notes box is empty and stays empty',
-  (select count(*) from recruiting.application_status where notes is not null) = 0);
+select pg_temp.check('notes: the old notes column is gone',
+  not exists (select 1 from information_schema.columns where table_schema = 'recruiting' and table_name = 'application_status' and column_name = 'notes'));
 savepoint sp;
 do $$ begin
   update recruiting.application_notes set application_id = pg_temp.app(2) where true;

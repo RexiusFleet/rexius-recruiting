@@ -2183,9 +2183,10 @@ typed into, with no name or date. They are now a log:
   the six-month contact purge leaves them, as it left the old box.
 - **The old box**: what was in it was moved into the log as one note per application, marked
   "Earlier notes", dated when the status was last saved and with no author (the old box never
-  recorded one). The column is then emptied and a check keeps it empty, so the page published
-  before this change gets an error rather than saving text nobody would see. A later migration
-  can drop the column.
+  recorded one). The column was then emptied and a check kept it empty, so the page published
+  before this change got an error rather than saving text nobody would see. Migration
+  `20261204000100_drop_old_notes_column.sql` dropped the column later the same day (it refuses
+  to run if the column still holds text).
 - **Drawer**: under Tags, a box and **Add note** (or Ctrl+Enter), then the notes newest first
   with date and name; the writer's own recent notes have **Edit** and **Delete**. Text typed
   and not added yet stays in the box while the page is open, also after closing the drawer.
