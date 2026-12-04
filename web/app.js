@@ -75,6 +75,20 @@
   var picked = Object.create(null);  // application ids ticked for a bulk stage change (staff)
   var lastLoaded = null;
   var loading = false;
+  // Typing kept across drawer redraws (2026-12-04): another save for the same application (a
+  // follow-up set by "Called, no answer", a reason, an interview) redraws the drawer. An open
+  // contact form and a note being corrected are put back as they were, focus included when the
+  // cursor was in them. Kept in this tab only, until saved or cancelled.
+  var contactDrafts = {};   // application id -> { kind, dir, when, prefilled, summary }
+  var noteEdits = {};       // note id -> text of a note being corrected
+  // After the redrawn drawer is on the page: only when focus fell to the page (the box the cursor
+  // was in was removed), never taking it from somewhere the user has since clicked.
+  function refocus(box) {
+    setTimeout(function () {
+      if (!box.isConnected || (document.activeElement && document.activeElement !== document.body)) return;
+      box.focus(); try { box.setSelectionRange(box.value.length, box.value.length); } catch (e) {}
+    }, 0);
+  }
   var noteDrafts = {};   // application id -> text typed in the note box and not added yet
   var writeChain = {};
 
@@ -357,6 +371,7 @@
   function resetData() {
     apps = []; appById = {}; selectedId = null; filters = emptyFilters(); shown = SHOW_STEP; lastLoaded = null; picked = Object.create(null);
     filtersRestored = false; keptNote = false; keptSig = ""; sort = { key: "date", dir: "desc" }; $("sort").value = "date:desc";
+    noteDrafts = {}; noteEdits = {}; contactDrafts = {};   // typing is never carried over to another sign-in
     fresh.base = fresh.statusBase = fresh.enteredBase = null; fresh.newCount = fresh.changedCount = 0; showFresh();
     $("rows").innerHTML = ""; $("pipeline").innerHTML = ""; $("meta").textContent = "Loading…"; $("showArchived").checked = false; $("leadOnly").checked = false;
     // The next sign-in may be a different role: every page drops what it cached.
@@ -2127,6 +2142,7 @@
           head.appendChild(document.createTextNode(" · ")); head.appendChild(ed);
           head.appendChild(document.createTextNode(" · ")); head.appendChild(del);
           ed.addEventListener("click", function () { editNote(li, text, n); });
+          if (noteEdits[n.id] != null) editNote(li, text, n);   // a correction in progress before a redraw
           del.addEventListener("click", async function () {
             if (!confirm("Delete this note? It cannot be brought back.")) return;
             var r = await sb.from("application_notes").delete().eq("id", n.id).select("id");
@@ -2139,20 +2155,25 @@
       });
     }
     function editNote(li, text, n) {
-      var box = el("textarea"); box.maxLength = 4000; box.value = n.body;
+      var restoring = noteEdits[n.id] != null;
+      var box = el("textarea"); box.maxLength = 4000; box.value = restoring ? noteEdits[n.id] : n.body;
+      if (!restoring) noteEdits[n.id] = box.value;
+      box.addEventListener("input", function () { noteEdits[n.id] = box.value; });
       var row = el("div", "note-acts");
       var ok = el("button", "btn small primary", "Save"), no = el("button", "btn small", "Cancel"); ok.type = no.type = "button";
       row.appendChild(no); row.appendChild(ok);
-      text.replaceWith(box); li.appendChild(row); box.focus();
-      no.addEventListener("click", draw);
+      text.replaceWith(box); li.appendChild(row);
+      if (restoring) refocus(box); else box.focus();
+      no.addEventListener("click", function () { delete noteEdits[n.id]; draw(); });
       ok.addEventListener("click", async function () {
         var body = box.value.trim(); if (!body) return;
-        if (body === n.body) { draw(); return; }
+        if (body === n.body) { delete noteEdits[n.id]; draw(); return; }
         ok.disabled = true;
         var r = await sb.from("application_notes").update({ body: body }).eq("id", n.id).select(NOTE_COLUMNS);
         ok.disabled = false;
         if (r.error) { notice("Could not save the note: " + errText(r.error)); return; }
-        if (!r.data || !r.data.length) { notice("The note was not changed. " + NOTE_REFUSED); draw(); return; }
+        if (!r.data || !r.data.length) { delete noteEdits[n.id]; notice("The note was not changed. " + NOTE_REFUSED); draw(); return; }
+        delete noteEdits[n.id];
         var fresh1 = noteFrom(r.data[0]);
         a.noteLog = sortNotes(a.noteLog.map(function (x) { return x.id === n.id ? fresh1 : x; })); finish(a); draw();
       });
@@ -2206,13 +2227,21 @@
     var tmpl = window.RR && RR.contactTemplates ? RR.contactTemplates.attach(form, { app: a, myName: profile && profile.name, summary: sum, kind: kind }) : null;
     function localStamp(d) { var p = function (n) { return String(n).padStart(2, "0"); }; return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate()) + "T" + p(d.getHours()) + ":" + p(d.getMinutes()); }
     var prefilled = "";
-    function fold(show) {
+    function keep() { contactDrafts[a.id] = { kind: kind.value, dir: dir.value, when: when.value, prefilled: prefilled, summary: sum.value }; }
+    function fold(show, draft) {
       form.hidden = !show; open.hidden = show; werr.textContent = "";
       // max is the end of today so a form left open a while is not refused by its own limit; the
       // check on save (and the database) catch a later time today.
-      if (show) { var now = localStamp(new Date()); when.value = prefilled = now; when.max = now.slice(0, 10) + "T23:59"; sum.focus(); if (tmpl) tmpl.opened(); }
-      else if (tmpl) tmpl.reset();
+      if (show) {
+        var now = localStamp(new Date()); when.max = now.slice(0, 10) + "T23:59";
+        if (tmpl) tmpl.opened();
+        if (draft) { kind.value = draft.kind; dir.value = draft.dir; when.value = draft.when; prefilled = draft.prefilled; sum.value = draft.summary; refocus(sum); }
+        else { when.value = prefilled = now; sum.focus(); }
+        keep();
+      } else { delete contactDrafts[a.id]; if (tmpl) tmpl.reset(); }
     }
+    [kind, dir, when].forEach(function (f) { f.addEventListener("change", keep); });
+    sum.addEventListener("input", keep);
     open.addEventListener("click", function () { fold(true); });
     cancel.addEventListener("click", function () { sum.value = ""; fold(false); });
     form.addEventListener("submit", async function (e) {
@@ -2226,9 +2255,15 @@
       if (isNaN(at)) { werr.textContent = "Enter the date and time of the contact."; return; }
       if (at - Date.now() > 5 * 60 * 1000) { werr.textContent = "A contact cannot be in the future."; return; }
       btn.disabled = true;
+      // Taken now, so a drawer redrawn while this saves does not offer the same contact again.
+      var draft = contactDrafts[a.id]; delete contactDrafts[a.id];
       var res = await sb.from("contacts").insert({ application_id: a.id, kind: kind.value, direction: dir.value, summary: summary, template_key: tmpl ? tmpl.templateKey() : null, at: at.toISOString(), by_user_id: session.user.id, by_name: profile.name }).select(CONTACT_COLS);
       btn.disabled = false;
-      if (res.error) { notice("Could not log the contact: " + errText(res.error)); return; }
+      if (res.error) {
+        if (draft && !contactDrafts[a.id]) contactDrafts[a.id] = draft;
+        if (!wrap.isConnected && selectedId === a.id) renderDrawer();
+        notice("Could not log the contact: " + errText(res.error)); return;
+      }
       sum.value = ""; fold(false);
       reloadContacts(a);   // checks the drawer still shows this application when the read returns
     });
@@ -2238,6 +2273,7 @@
     var quick = noAnswerControl(a);
     var top = el("div", "contact-top"); top.appendChild(open); top.appendChild(quick);
     wrap.appendChild(top); wrap.appendChild(form);
+    if (contactDrafts[a.id]) { quick.hidden = true; fold(true, contactDrafts[a.id]); }   // open before a redraw
     return wrap;
   }
 

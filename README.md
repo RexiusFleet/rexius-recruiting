@@ -2571,9 +2571,28 @@ nothing to apply or deploy. Fixes from a review of the day's Applications change
 can fail, and the follow-up and interview checks now also confirm that an unrelated update, or a
 spoofed who-and-when with the date unchanged, keeps the stamps (two new checks).
 
-Known and left as is: a contact or note edit that is open in the drawer is lost if another save
-for the same application redraws the drawer at that moment (for example within a second of
-"Called, no answer" setting the follow-up).
+Known and left as is at the time: a contact or note edit that is open in the drawer was lost if
+another save for the same application redrew the drawer at that moment. Fixed the same day; see
+"What keeping typing across redraws changed".
+
+## What keeping typing across redraws changed
+
+`web/` only (2026-12-04, branch `claude/applications-keep-typing`); nothing to apply or deploy.
+
+Another save for the same application (the follow-up "Called, no answer" sets, a reason, an
+interview, a follow-up) redraws the drawer. An open **Log a contact** form now comes back as it
+was (kind, direction, when, what happened) and a note being **corrected** comes back with the
+text typed so far; the cursor returns to the box if it was there. They are kept in the browser
+tab only, per application (contact) or per note (correction), until saved or cancelled, and are
+dropped at sign-out. A contact's draft is taken when Log contact is pressed, so a redraw while
+it saves cannot offer the same contact again; on an error it is put back. A message template
+picked in the contact form is not remembered across a redraw (its text stays in "What
+happened"; only the template link on the entry is lost).
+
+Checked on the local stack on 2026-12-04: a half-typed text contact survived a follow-up save
+with the cursor still in it and was logged once; a half-finished note correction survived
+clearing the follow-up and then saved; Cancel on either left nothing behind when the drawer was
+reopened.
 
 ## Manual steps in Supabase (do these in order)
 
