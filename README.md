@@ -2378,6 +2378,35 @@ could:
 - `scripts/test-policies.sql`: five new checks (carried-over stays, averaged stays, cost inside
   and outside the spend periods, cost still hidden from HR).
 
+## What the report date filters created
+
+Migration `20261204000500_report_date_ranges.sql` and `web/` (2026-12-04, branch
+`claude/reports-date-filters`). Apply the migration with `npm run db:migrate` before the `web/`
+change merges; no function to deploy.
+
+The Reports page has a **Dates** menu (All dates, Last 30 days, Last 90 days, This month, Last
+month, This year, Custom dates) with **From** and **To** boxes. The range is Oregon dates, both
+ends included, and stays while the page is open. A line under it says which date the open
+report filters on:
+
+| Report | Filters on |
+| --- | --- |
+| Applications by source and stage, both funnels, Seasonality | the day the application was submitted (new last column `applied_on` on their views) |
+| Outcome reasons, by position | the day the application reached Not selected or Withdrawn (new `outcome_on`; the Month menu is gone) |
+| Time in stage | stays that began in the range (function `report_time_in_stage_between`) |
+| Cost per applicant and per hire | whole spend periods that overlap the range, divided by the applicants inside them; the all-time columns become applicants submitted in the range (`report_cost_by_channel_between`) |
+| Offer acceptance | offers made in the range (`report_offer_acceptance_between`) |
+| Spend by channel by month | whole months that overlap the range |
+| Time to fill | openings open at any time in the range |
+| Market history | when the check ran (the change since the last run still compares with the run before it) |
+
+The three functions take `p_from` and `p_to` (null = open), are security definer with the same
+checks as their views (`is_staff()`, or `sees_spend()` for cost), and are not callable by
+`anon`; the views `report_time_in_stage`, `report_cost_by_channel` and
+`report_offer_acceptance` are now the functions with no range, so the rules live in one place.
+The count views gain only the date column at the end and are grouped by it as well; the page
+adds the rows back up. `scripts/test-policies.sql`: fifteen new checks.
+
 ## Manual steps in Supabase (do these in order)
 
 You need: a terminal with Node 22 or newer (the Supabase CLI runs through `npx`; the

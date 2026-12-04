@@ -343,6 +343,20 @@
           <div><h2 id="reportTitle"></h2><p class="meta" id="reportDesc"></p><p class="hint">Figures cover applications received from October 1, 2026.</p></div>
           <button class="btn small" id="reportCsv" type="button" disabled>Export CSV</button>
         </div>
+        <div class="report-dates">
+          <label>Dates <select id="reportPreset">
+            <option value="all">All dates</option>
+            <option value="30">Last 30 days</option>
+            <option value="90">Last 90 days</option>
+            <option value="month">This month</option>
+            <option value="last-month">Last month</option>
+            <option value="year">This year</option>
+            <option value="custom">Custom dates</option>
+          </select></label>
+          <label>From <input type="date" id="reportFrom"></label>
+          <label>To <input type="date" id="reportTo"></label>
+          <span class="hint" id="reportDateBasis"></span>
+        </div>
         <div class="tablewrap" id="reportTable"></div>
         <div class="hint" id="reportNote"></div>
       </section>
