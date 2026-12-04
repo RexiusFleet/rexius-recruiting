@@ -1068,6 +1068,8 @@
   }
   function render() {
     var rows = sortRows(applyFilters());
+    listOrder = rows.map(function (a) { return a.id; });
+    updateNav();
     renderPipeline();
     var tbody = $("rows"); tbody.innerHTML = "";
     var hidden = archivedHidden();
@@ -1211,14 +1213,39 @@
 
   // ---------- Drawer ----------
   function openDrawer(id) {
+    var changed = selectedId !== id;
     selectedId = id; drawerKind = "app";
     $("drawer").hidden = false;
     renderDrawer();
+    if (changed) $("dBody").scrollTop = 0;
     document.querySelectorAll("#rows tr").forEach(function (tr) { tr.classList.toggle("selected", tr.dataset.id === id); });
+    updateNav();
+  }
+  // Previous / next (2026-12-04): step through the list as it is filtered and sorted, without
+  // closing the drawer. The buttons sit in the drawer head; J and K do the same when the cursor
+  // is not in a box. Stepping past the rows on screen shows the next 100. An application that
+  // is not in the list (opened from another page, or filtered out after opening) has no arrows.
+  var listOrder = [];
+  function updateNav() {
+    var nav = $("dNav"); if (!nav) return;
+    var i = drawerKind === "app" && selectedId ? listOrder.indexOf(selectedId) : -1;
+    nav.hidden = i < 0 || listOrder.length < 2;
+    if (nav.hidden) return;
+    $("dPos").textContent = (i + 1).toLocaleString() + " of " + listOrder.length.toLocaleString();
+    $("dPrev").disabled = i === 0; $("dNext").disabled = i === listOrder.length - 1;
+  }
+  function stepDrawer(d) {
+    if (drawerKind !== "app" || !selectedId) return;
+    var i = listOrder.indexOf(selectedId), j = i + d;
+    if (i < 0 || j < 0 || j >= listOrder.length) return;
+    if (j >= shown) { shown = Math.ceil((j + 1) / SHOW_STEP) * SHOW_STEP; render(); }
+    openDrawer(listOrder[j]);
+    var tr = document.querySelector('#rows tr[data-id="' + listOrder[j] + '"]');
+    if (tr && tr.scrollIntoView) tr.scrollIntoView({ block: "nearest" });
   }
   // A page's own drawer (position, document): same panel, the page fills the body.
   function showDrawer(title, sub, build) {
-    selectedId = null; drawerKind = "custom";
+    selectedId = null; drawerKind = "custom"; $("dNav").hidden = true;
     $("dName").textContent = title; $("dSub").textContent = sub || "";
     var body = $("dBody"); body.innerHTML = "";
     build(body); body.scrollTop = 0;
@@ -1227,7 +1254,7 @@
   // hideDrawer: just hide (page switches, sign-out). closeDrawer: the user closed it, so the
   // page that owns a custom drawer gets to tidy up (clear its selection, reset the hash).
   function hideDrawer() {
-    selectedId = null; drawerKind = null; $("drawer").hidden = true;
+    selectedId = null; drawerKind = null; $("drawer").hidden = true; $("dNav").hidden = true;
     document.querySelectorAll("tr.selected").forEach(function (tr) { tr.classList.remove("selected"); });
   }
   function closeDrawer() {
@@ -2171,6 +2198,16 @@
   document.addEventListener("click", function (e) { if (!moreMenu.contains(e.target)) setMenu(false); });
   document.addEventListener("keydown", function (e) { if (e.key === "Escape" && moreMenu.classList.contains("open")) { setMenu(false); menuBtn.focus(); } });
   $("dClose").addEventListener("click", closeDrawer);
+  $("dPrev").addEventListener("click", function () { stepDrawer(-1); });
+  $("dNext").addEventListener("click", function () { stepDrawer(1); });
+  document.addEventListener("keydown", function (e) {
+    if ((e.key !== "j" && e.key !== "k") || e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+    if ($("drawer").hidden || drawerKind !== "app") return;
+    var t = e.target, tag = t && t.tagName;
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (t && t.isContentEditable)) return;
+    if (document.querySelector(".modal:not([hidden])")) return;
+    e.preventDefault(); stepDrawer(e.key === "j" ? 1 : -1);
+  });
   document.addEventListener("keydown", function (e) { if (e.key !== "Escape") return; if (!$("linkModal").hidden) { $("linkModal").hidden = true; if ($("linkText")) $("linkText").value = ""; } else if (!$("inviteModal").hidden) $("inviteModal").hidden = true; else if (!$("addModal").hidden) closeAddModal(); else if (!$("drawer").hidden) closeDrawer(); });
   $("refreshBtn").addEventListener("click", loadApps);
   // Summarize shown (summary.js): the filtered applications without a summary yet, 25 a click.

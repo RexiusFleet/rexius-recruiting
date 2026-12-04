@@ -2232,6 +2232,22 @@ the marker and was counted and filtered; Change with In a week moved it to next 
 marker went; Done cleared it; 389 policy checks pass, including the date limits, the stamps and
 the empty manager view.
 
+## What previous / next in the drawer created
+
+`web/` only (2026-12-04, branch `claude/applications-drawer-nav`); nothing to apply or deploy.
+
+The application drawer has **‹** and **›** buttons beside the close button, with "3 of 42", to
+step through the list as it is filtered and sorted without closing the drawer. **J** (next)
+and **K** (previous) do the same when the cursor is not in a box, so typing a note never moves
+on. Stepping past the rows on screen shows the next 100. The list row of the open application
+is highlighted and scrolled into view. An application that is not in the list (opened from
+another page, or filtered out after it was opened) shows no arrows. Text typed in the note box
+and not added yet stays with that application, as before.
+
+Checked on the local stack on 2026-12-04: the buttons and J/K stepped through five
+applications in order with the ends disabled, J in the note box did nothing, a search that
+left the open application out hid the arrows, and the head fits a phone screen.
+
 ## Manual steps in Supabase (do these in order)
 
 You need: a terminal with Node 22 or newer (the Supabase CLI runs through `npx`; the
