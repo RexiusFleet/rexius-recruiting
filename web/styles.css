@@ -127,6 +127,7 @@ th:last-child, td:last-child { padding-right: 24px; }
 tbody tr { cursor: pointer; }
 tbody tr:hover { background: var(--hover); }
 tbody tr.selected { background: var(--select); }
+tbody tr.picked { background: var(--select); }
 td.name { font-weight: 600; white-space: nowrap; max-width: 240px; overflow: hidden; text-overflow: ellipsis; }
 td.name small { display: block; font-weight: 400; color: var(--mute); font-size: var(--fs-xs); }
 td.date { white-space: nowrap; color: var(--mute); }
@@ -260,7 +261,9 @@ th.num, td.num { text-align: right; white-space: nowrap; }
 .sitebox .hint .link { margin-left: 4px; }
 .sitebox.warn a, .sitebox.warn .link, .sitebox.warn .hint, .sitebox.warn li.more { color: inherit; }
 .bulkbar { position: sticky; bottom: calc(12px + env(safe-area-inset-bottom, 0px)); z-index: 3; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 10px 0 0; padding: 8px 12px; border: 1px solid var(--accent); border-radius: var(--radius); background: var(--accent-soft); box-shadow: var(--shadow); font-size: var(--fs-base); }
-.bulkbar #posBulkCount { font-weight: 600; margin-right: 4px; }
+.bulkbar #posBulkCount, .bulkbar #appBulkCount { font-weight: 600; margin-right: 4px; }
+#appBulk { margin: 10px 24px 12px; }
+.bulkbar select { padding: var(--field-pad-sm); border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--paper); color: var(--ink); }
 th.col-sel, td.col-sel { width: 30px; padding-right: 0; cursor: default; }
 th.col-sel input, td.col-sel input { margin: 0; width: 16px; height: 16px; vertical-align: middle; cursor: pointer; }
 tbody tr.picked { background: var(--accent-soft); }
@@ -442,7 +445,7 @@ table.mini tr.market-different td { color: var(--faint); }
   #table, #rows { display: block; }
   #rows tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "name st" "pos pos" "date att"; gap: 4px 12px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
   #rows td { display: block; padding: 0; border: 0; max-width: none; }
-  #rows td.col-loc, #rows td.col-src { display: none; }
+  #rows td.col-loc, #rows td.col-src, #rows td.col-sel { display: none; }
   #rows td.name { grid-area: name; }
   #rows td.st { grid-area: st; }
   #rows td.pos { grid-area: pos; }
