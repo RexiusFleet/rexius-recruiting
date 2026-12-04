@@ -80,7 +80,7 @@
   var $ = function (id) { return document.getElementById(id); };
   var el = function (tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 
-  function emptyFilters() { return { q: "", forms: {}, locs: {}, pos: {}, src: {}, sent: {}, tags: {}, stages: {}, from: "", to: "", resumeOnly: false, dupOnly: false, leadOnly: false, waitOnly: false, showArchived: false }; }
+  function emptyFilters() { return { q: "", forms: {}, locs: {}, pos: {}, src: {}, sent: {}, tags: {}, stages: {}, from: "", to: "", resumeOnly: false, dupOnly: false, leadOnly: false, waitOnly: false, followOnly: false, showArchived: false }; }
 
   // ---------- Text helpers ----------
   function toText(v) {
@@ -420,6 +420,8 @@
     seesSpend = role === "admin" || role === "advertiser"; adsWork = staff || role === "advertiser"; seesAiCost = role === "admin";
     $("who").textContent = profile.name + " · " + (ROLE_NAMES[role] || role);
     document.body.dataset.role = role;
+    // Safari ignores display:none on an <option>, so the staff-only sort is disabled as well.
+    document.querySelectorAll("#sort option.staff-only").forEach(function (o) { o.disabled = o.hidden = !(role === "admin" || role === "hr"); });
     $("addBtn").hidden = !staff; $("summarizeBtn").hidden = !staff;
     show("appView");
     await loadRefs();
@@ -515,8 +517,15 @@
   }
   function noteAuthor(n) { return n.carriedOver ? "Earlier notes" : (n.authorName || profileNames[n.createdBy] || "a removed user"); }
   var LEAD_COLUMNS = "is_lead, lead_reason, lead_revisit_on, lead_keep_until, lead_flagged_by, lead_flagged_at";
+  // Follow-up (migration 20261202000100): a date and what to do, admin and HR only. The database
+  // stamps who set it and when, and refuses a new date in the past or over a year ahead.
+  var FOLLOW_COLUMNS = "follow_up_on, follow_up_note, follow_up_set_by, follow_up_set_at";
+  function followFrom(st) {
+    if (!st || !st.follow_up_on) return null;
+    return { on: st.follow_up_on, note: st.follow_up_note || "", setBy: st.follow_up_set_by || null, setAt: st.follow_up_set_at ? new Date(st.follow_up_set_at) : null };
+  }
   var STAFF_COLUMNS = "id, jotform_submission_id, form_id, submitted_at, imported_at, name, email, email_norm, phone, phone_norm, contact_purged_at, files_purged_at, city, state, location, position_text, position_id, source, source_detail, referred_by, available_start, has_resume, language, jotform_url, origin, entered_by, entered_at, " +
-    "application_status(stage_id, assigned_to, tags, stage_since, updated_at, " + LEAD_COLUMNS + "), application_files(id, storage_path, original_name, kind), status_history(to_stage_id), " +
+    "application_status(stage_id, assigned_to, tags, stage_since, updated_at, " + LEAD_COLUMNS + ", " + FOLLOW_COLUMNS + "), application_files(id, storage_path, original_name, kind), status_history(to_stage_id), " +
     "application_notes(" + NOTE_COLUMNS + ")";
 
   // Good lead (migration 20261113000100): a flag beside the stage, with a reason, an optional
@@ -558,7 +567,7 @@
       origin: row.origin || "jotform", enteredBy: row.entered_by || null, enteredAt: row.entered_at ? new Date(row.entered_at) : null,
       jotformUrl: row.jotform_url || "", submissionId: row.jotform_submission_id,
       stageId: st.stage_id, assignedTo: st.assigned_to || "", noteLog: sortNotes((row.application_notes || []).map(noteFrom)), statusAt: st.updated_at || null, tags: st.tags || [], stageSince: st.stage_since ? new Date(st.stage_since) : null,
-      lead: leadFrom(st),
+      lead: leadFrom(st), followUp: followFrom(st),
       furthestSort: furthest,
       files: files
     });
@@ -765,6 +774,68 @@
       });
     });
   }
+  function saveFollowUp(id, patch) {
+    var a = appById[id]; if (!a) return;
+    patch.updated_by = session.user.id;
+    queue(id, function () {
+      return sb.from("application_status").update(patch).eq("application_id", id).select(FOLLOW_COLUMNS + ", updated_at").single().then(function (res) {
+        if (!res.error) { a.followUp = followFrom(res.data); a.statusAt = res.data.updated_at; render(); if (selectedId === id) renderDrawer(); }
+        return res;
+      });
+    });
+  }
+  // Follow-up (staff): a button until one is set, then the date and what to do, with Done and
+  // Change. Quick picks fill the date; the database checks it again.
+  function followControl(a) {
+    var box = el("div", "follow-box" + (a.followUp ? " on" : "") + (followDue(a) ? " due" : ""));
+    var today = oregonToday();
+    var form = el("form", "review"); form.hidden = true;
+    var head = el("div", "follow-head");
+    var set = el("button", "btn small", "+ Set a follow-up"); set.type = "button";
+    set.title = "A day to come back to this application, such as a promised call back";
+    function openForm() { form.hidden = false; head.hidden = true; day.focus(); }
+    if (a.followUp) {
+      var f = a.followUp;
+      head.appendChild(el("div", null, followText(f)));
+      head.appendChild(el("div", "hint", "Set " + (f.setAt ? fmtDate(f.setAt) : "") + (f.setBy ? " by " + (profileNames[f.setBy] || "a removed user") : "")));
+      var acts = el("div", "row");
+      var done = el("button", "btn small primary", "Done"); done.type = "button";
+      done.title = "Clear the follow-up. Log the call or message in the contact log, or add a note, if it matters later.";
+      done.addEventListener("click", function () { saveFollowUp(a.id, { follow_up_on: null }); });
+      var change = el("button", "link", "Change"); change.type = "button"; change.addEventListener("click", openForm);
+      acts.appendChild(done); acts.appendChild(change); head.appendChild(acts);
+    } else {
+      set.addEventListener("click", openForm); head.appendChild(set);
+    }
+    box.appendChild(head);
+    function plusDays(n) { var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(today); var d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3] + n)); return d.toISOString().slice(0, 10); }
+    var row = el("div", "row");
+    var ld = el("label", null, "Follow up on"); var day = el("input"); day.type = "date"; day.required = true; day.min = today; day.max = plusDays(365);
+    day.value = a.followUp ? a.followUp.on : plusDays(1); ld.appendChild(day); row.appendChild(ld);
+    var quick = el("div", "follow-quick");
+    [["Tomorrow", 1], ["In a week", 7], ["In two weeks", 14]].forEach(function (q) {
+      var b = el("button", "link", q[0]); b.type = "button";
+      b.addEventListener("click", function () { day.value = plusDays(q[1]); });
+      quick.appendChild(b);
+    });
+    row.appendChild(quick); form.appendChild(row);
+    var ln = el("label", null, "What to do (optional)"); var what = el("input"); what.type = "text"; what.maxLength = 300;
+    what.placeholder = "Call back about interview times"; what.value = a.followUp ? a.followUp.note : ""; ln.appendChild(what); form.appendChild(ln);
+    var btns = el("div", "row");
+    var save = el("button", "btn small primary", "Save follow-up"); save.type = "submit";
+    var cancel = el("button", "link", "Cancel"); cancel.type = "button";
+    cancel.addEventListener("click", function () { form.hidden = true; head.hidden = false; });
+    btns.appendChild(save); btns.appendChild(cancel); form.appendChild(btns);
+    form.addEventListener("submit", function (e) {
+      e.preventDefault();
+      if (!day.value) { day.focus(); return; }
+      // An unchanged date that has passed may stay (only the note changes); a new one may not.
+      if (day.value < today && !(a.followUp && a.followUp.on === day.value)) { notice("A follow-up date cannot be in the past."); return; }
+      saveFollowUp(a.id, { follow_up_on: day.value, follow_up_note: what.value.trim() || null });
+    });
+    box.appendChild(form);
+    return box;
+  }
   // Last day a lead may be kept: twelve months after the application (the database enforces it).
   function leadCap(a) { var d = new Date(a.when.getTime()); d.setFullYear(d.getFullYear() + 1); return ymd(d); }
 
@@ -838,6 +909,7 @@
       if (filters.dupOnly && !(a.dups && a.dups.length)) return false;
       if (filters.leadOnly && !a.lead) return false;
       if (filters.waitOnly && overdue(a) == null) return false;
+      if (filters.followOnly && !followDue(a)) return false;
       return true;
     });
   }
@@ -870,6 +942,13 @@
   }
 
   // Leads with a revisit date first (soonest on top), then leads without one, then everyone else.
+  // Follow-ups: due on or after their date (Oregon calendar), until someone presses Done.
+  function oregonToday() { return oregonYmd(new Date()); }
+  function followDue(a) { return !!(a.followUp && a.followUp.on <= oregonToday()); }
+  function followText(f) {
+    var t = oregonToday(), when = f.on === t ? "Follow up today" : (f.on < t ? "Follow up, due " + fmtDay(f.on) : "Follow up on " + fmtDay(f.on));
+    return when + (f.note ? ": " + f.note : "");
+  }
   function revisitKey(a) { return a.lead ? (a.lead.revisitOn || "9999") : "~"; }
   function sortRows(rows) {
     var k = sort.key, dir = sort.dir === "asc" ? 1 : -1;
@@ -879,6 +958,7 @@
       else if (k === "name") r = a.nameKey.localeCompare(b.nameKey);
       else if (k === "status") { r = stageIndex(a.stageId) - stageIndex(b.stageId); if (!r) r = b.when - a.when; }
       else if (k === "revisit") { r = revisitKey(a).localeCompare(revisitKey(b)); if (!r) r = b.when - a.when; }
+      else if (k === "follow") { r = (a.followUp ? a.followUp.on : "~").localeCompare(b.followUp ? b.followUp.on : "~"); if (!r) r = b.when - a.when; }
       else if (k === "waiting") { r = (overdue(a) == null ? -1 : daysInStage(a)) - (overdue(b) == null ? -1 : daysInStage(b)); if (!r) r = b.when - a.when; }
       else if (k === "position") { r = (a.positionText || "zz").localeCompare(b.positionText || "zz"); if (!r) r = b.when - a.when; }
       return r * dir;
@@ -1000,6 +1080,8 @@
     $("leadN").textContent = leadTotal ? String(leadTotal) : "";
     var waitTotal = apps.filter(function (a) { return !isArchived(a) && overdue(a) != null; }).length;
     $("waitN").textContent = waitTotal ? String(waitTotal) : "";
+    var followTotal = apps.filter(followDue).length;
+    $("followN").textContent = followTotal ? String(followTotal) : "";
     var count = $("count"); count.textContent = "";
     if (apps.length) {
       count.appendChild(document.createTextNode(filtered ? rows.length.toLocaleString() + " of " + base.toLocaleString() + " applications match" : rows.length.toLocaleString() + " applications"));
@@ -1039,6 +1121,7 @@
       if (a.dups && a.dups.length) { var dup = el("span", "dup", "×" + (a.dups.length + 1)); dup.title = "Applied " + (a.dups.length + 1) + " times (same email or phone)"; tdN.appendChild(dup); }
       if (a.lead) { var star = el("span", "lead", "★"); star.title = "Good lead" + (a.lead.reason ? ": " + a.lead.reason : "") + (a.lead.revisitOn ? " (revisit " + fmtDay(a.lead.revisitOn) + ")" : ""); star.setAttribute("aria-label", "Good lead"); tdN.appendChild(star); }
       else if (a.leadDups && a.leadDups.length) { var past = el("span", "lead past", "★ earlier lead"); past.title = "An earlier application from this person is flagged as a good lead"; tdN.appendChild(past); }
+      if (followDue(a)) { var fu = el("span", "follow", "Follow up"); fu.title = followText(a.followUp); fu.setAttribute("aria-label", followText(a.followUp)); tdN.appendChild(fu); }
       if (overdue(a) != null) { var w = el("span", "wait", daysInStage(a) + " d"); w.title = "Needs attention: " + waitText(a); w.setAttribute("aria-label", "Needs attention, " + waitText(a)); tdN.appendChild(w); }
       tdN.appendChild(el("small", null, a.contactPurged ? "contact details removed" : (a.email || a.phone || "")));
       tr.appendChild(tdN);
@@ -1241,6 +1324,7 @@
       l2.appendChild(inp); l2.appendChild(dl); l2.appendChild(near); rv.appendChild(l2);
       var l4 = el("label", null, "Tags (comma separated)"); var tg = el("input"); tg.type = "text"; tg.value = a.tags.join(", "); tg.placeholder = "spring, bilingual, CDL";
       tg.addEventListener("change", function () { var tags = tg.value.split(",").map(function (s) { return s.trim(); }).filter(Boolean); saveStatusFields(a.id, { tags: tags }); }); l4.appendChild(tg); rv.appendChild(l4);
+      rv.appendChild(followControl(a));
       rv.appendChild(notesBlock(a));
       var sv = el("div", "saving"); sv.id = "savingNote"; rv.appendChild(sv);
       var hist = el("ul", "history"); hist.id = "historyList"; hist.appendChild(el("li", null, "Loading history…")); rv.appendChild(hist);
@@ -1933,12 +2017,12 @@
   function exportCsv() {
     var rows = sortRows(applyFilters());
     var head = ["Name", "Email", "Phone", "City", "State", "Applied", "Form", "Origin", "Entered by", "Location", "Position", "Matched opening", "Heard from", "Referred by", "Can start", "Status", "In stage since", "Sent to", "Resume", "Files", "Good lead"];
-    if (staff) head = head.concat(["Tags", "Notes", "Jotform link", "Lead reason", "Lead revisit", "Lead kept until"]);
+    if (staff) head = head.concat(["Tags", "Notes", "Jotform link", "Lead reason", "Lead revisit", "Lead kept until", "Follow up on", "Follow-up"]);
     var lines = [head.join(",")];
     rows.forEach(function (a) {
       var cells = [a.name, a.email, a.phone, a.city, a.state, a.dateKey, a.form, a.origin, a.enteredBy ? (profileNames[a.enteredBy] || "removed user") : "", a.location, a.positionText, a.positionTitle, a.source + (a.sourceDetail ? " (" + a.sourceDetail + ")" : ""), a.referredBy, a.availableStart,
         stageName(a.stageId), a.stageSince ? ymd(a.stageSince) : "", a.assignedTo, a.files.some(function (f) { return f.kind === "resume"; }) ? "yes" : "no", a.files.map(fileLabel).join("; "), a.lead ? "yes" : ""];
-      if (staff) cells = cells.concat([a.tags.join("; "), notesText(a), a.jotformUrl, a.lead ? a.lead.reason : "", a.lead ? a.lead.revisitOn : "", a.lead ? a.lead.keepUntil : ""]);
+      if (staff) cells = cells.concat([a.tags.join("; "), notesText(a), a.jotformUrl, a.lead ? a.lead.reason : "", a.lead ? a.lead.revisitOn : "", a.lead ? a.lead.keepUntil : "", a.followUp ? a.followUp.on : "", a.followUp ? a.followUp.note : ""]);
       lines.push(cells.map(csvCell).join(","));
     });
     var blob = new Blob(["﻿" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
@@ -2066,11 +2150,12 @@
   $("dupOnly").addEventListener("change", function () { filters.dupOnly = this.checked; render(); });
   $("leadOnly").addEventListener("change", function () { filters.leadOnly = this.checked; shown = SHOW_STEP; render(); });
   $("waitOnly").addEventListener("change", function () { filters.waitOnly = this.checked; shown = SHOW_STEP; render(); });
+  $("followOnly").addEventListener("change", function () { filters.followOnly = this.checked; shown = SHOW_STEP; render(); });
   $("showArchived").addEventListener("change", function () { setShowArchived(this.checked); render(); });
   $("sort").addEventListener("change", function () { var p = this.value.split(":"); sort = { key: p[0], dir: p[1] }; render(); });
   $("clearBtn").addEventListener("click", function () {
     filters = emptyFilters();
-    $("q").value = ""; $("from").value = ""; $("to").value = ""; $("resumeOnly").checked = false; $("dupOnly").checked = false; $("leadOnly").checked = false; $("waitOnly").checked = false; $("showArchived").checked = false;
+    $("q").value = ""; $("from").value = ""; $("to").value = ""; $("resumeOnly").checked = false; $("dupOnly").checked = false; $("leadOnly").checked = false; $("waitOnly").checked = false; $("followOnly").checked = false; $("showArchived").checked = false;
     buildFilterOptions(); shown = SHOW_STEP; render();
   });
   $("moreBtn").addEventListener("click", function () { shown += SHOW_STEP; render(); });
