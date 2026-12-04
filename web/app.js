@@ -1072,6 +1072,20 @@
     if (rows.length > shown) { more.hidden = false; more.textContent = "Show " + Math.min(SHOW_STEP, rows.length - shown) + " more (" + (rows.length - shown).toLocaleString() + " remaining)"; } else more.hidden = true;
   }
 
+  // ---------- Sent to names ----------
+  function squash(v) { return String(v || "").replace(/\s+/g, " ").trim(); }
+  // Names typed in "Sent to" across the loaded applications, most used first.
+  function sentToNames() {
+    var m = Object.create(null);
+    apps.forEach(function (a) { var v = squash(a.assignedTo); if (v) m[v] = (m[v] || 0) + 1; });
+    return Object.keys(m).sort(function (x, y) { return m[y] - m[x] || x.localeCompare(y); });
+  }
+  function canonicalSentTo(v, names) {
+    v = squash(v); if (!v) return "";
+    var hit = (names || sentToNames()).filter(function (n) { return n.toLowerCase() === v.toLowerCase(); })[0];
+    return hit || v;
+  }
+
   // ---------- Bulk stage change (staff) ----------
   // Tick applications in the list, pick a stage, Move. One update per 100 applications; the
   // status trigger writes a status_history row for each, as for a change made one at a time.
@@ -1218,7 +1232,25 @@
       var l1 = el("label", null, "Status"); l1.appendChild(statusControl(a)); rv.appendChild(l1);
       rv.appendChild(leadControl(a));
       var l2 = el("label", null, "Sent to / hiring manager"); var inp = el("input"); inp.type = "text"; inp.value = a.assignedTo; inp.placeholder = "Name of the manager you passed this to";
-      inp.addEventListener("change", function () { saveStatusFields(a.id, { assigned_to: inp.value.trim() || null }); }); l2.appendChild(inp); rv.appendChild(l2);
+      // Suggest the names already used, and keep one spelling: a name typed with different
+      // capitals or spaces is saved as the spelling already in use. A different name that
+      // starts like one in use gets a hint, so "Mike" and "Mike R." are noticed before saving.
+      var names = sentToNames(), dl = el("datalist"); dl.id = "sentToNames";
+      names.forEach(function (n) { var o = el("option"); o.value = n; dl.appendChild(o); });
+      inp.setAttribute("list", dl.id); inp.autocomplete = "off";
+      var near = el("span", "hint"); near.hidden = true;
+      inp.addEventListener("input", function () {
+        var v = squash(inp.value), first = v.split(" ")[0].toLowerCase();
+        var same = names.filter(function (n) { return n.toLowerCase() === v.toLowerCase(); });
+        var like = first.length >= 2 && !same.length ? names.filter(function (n) { return n.toLowerCase().split(" ")[0] === first || n.toLowerCase().indexOf(v.toLowerCase()) === 0; }) : [];
+        near.hidden = !like.length;
+        near.textContent = like.length ? "Already used: " + like.slice(0, 3).join(", ") + ". Pick it from the list to keep one spelling." : "";
+      });
+      inp.addEventListener("change", function () {
+        var v = canonicalSentTo(inp.value, names); inp.value = v; near.hidden = true;
+        saveStatusFields(a.id, { assigned_to: v || null });
+      });
+      l2.appendChild(inp); l2.appendChild(dl); l2.appendChild(near); rv.appendChild(l2);
       var l4 = el("label", null, "Tags (comma separated)"); var tg = el("input"); tg.type = "text"; tg.value = a.tags.join(", "); tg.placeholder = "spring, bilingual, CDL";
       tg.addEventListener("change", function () { var tags = tg.value.split(",").map(function (s) { return s.trim(); }).filter(Boolean); saveStatusFields(a.id, { tags: tags }); }); l4.appendChild(tg); rv.appendChild(l4);
       var l3 = el("label", null, "Notes (HR and admin only)"); var ta = el("textarea"); ta.value = a.notes; ta.placeholder = "Interview impressions, follow-ups, anything worth remembering";
