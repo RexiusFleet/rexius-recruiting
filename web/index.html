@@ -171,6 +171,7 @@
       <label class="check" title="Still in an open stage longer than its limit: Applied 5 days, Offer 5, Reviewed, Sent to manager and Interview 7, any other open stage 10"><input type="checkbox" id="waitOnly"> Needs attention <span class="n" id="waitN"></span></label>
       <label class="check staff-only" title="Applications whose follow-up date has come, until someone presses Done"><input type="checkbox" id="followOnly"> Follow-ups due <span class="n" id="followN"></span></label>
       <label class="check staff-only" title="Applications in an open stage with two or more calls logged as Called, no answer since the last other contact"><input type="checkbox" id="noAnswerOnly"> No answer, 2+ tries <span class="n" id="noAnswerN"></span></label>
+      <label class="check staff-only" title="Applications with an interview today or in the next six days"><input type="checkbox" id="interviewOnly"> Interviews this week <span class="n" id="interviewN"></span></label>
       <label class="check"><input type="checkbox" id="showArchived"> Include archived <span class="n" id="archivedN"></span></label>
       <button class="btn clear" id="clearBtn" type="button">Clear filters</button>
     </aside>
@@ -188,6 +189,7 @@
           <option value="revisit:asc">Good leads by revisit date</option>
           <option value="waiting:desc">Waiting longest</option>
           <option value="follow:asc" class="staff-only">Follow-up date</option>
+          <option value="interview:asc" class="staff-only">Interview time</option>
         </select></label>
       </div>
       <div id="tableWrap" style="overflow-x:auto">

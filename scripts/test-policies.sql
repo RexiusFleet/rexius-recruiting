@@ -1829,6 +1829,54 @@ select pg_temp.check('follow-up: the manager view carries no follow-up column',
   not exists (select 1 from information_schema.columns where table_schema = 'recruiting' and table_name = 'applications_for_managers' and column_name like 'follow_up%'));
 rollback;
 
+-- ----- Interview dates (20261205000100) -----------------------------------------------------
+-- application_status.interview_*: admin and HR set and clear an interview; the trigger stamps who
+-- and when, refuses a new time over 30 days ago or over a year ahead, keeps a passed time while
+-- only the place changes, and blanks everything when the time is cleared; the manager view has none.
+begin;
+select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
+update recruiting.application_status set interview_at = now() + interval '3 days',
+  interview_where = '  Eugene yard office  ', interview_set_by = '11111111-1111-1111-1111-111111111111', interview_set_at = now() - interval '9 days'
+  where application_id = pg_temp.app(1);
+select pg_temp.check('interview: hr sets one, stamped with their id and now, place trimmed',
+  (select interview_set_by = '22222222-2222-2222-2222-222222222222' and interview_set_at > now() - interval '1 minute' and interview_where = 'Eugene yard office'
+     from recruiting.application_status where application_id = pg_temp.app(1)));
+update recruiting.application_status set interview_at = now() - interval '2 days' where application_id = pg_temp.app(3);
+select pg_temp.check('interview: one held two days ago can be recorded',
+  (select interview_at < now() and interview_set_by = '22222222-2222-2222-2222-222222222222' from recruiting.application_status where application_id = pg_temp.app(3)));
+savepoint sp;
+do $$ begin
+  update recruiting.application_status set interview_at = now() - interval '40 days' where application_id = pg_temp.app(2);
+  raise notice 'UNEXPECTED: an interview was set over 30 days ago';
+exception when check_violation then raise notice 'expected: %', sqlerrm; end $$;
+rollback to sp;
+do $$ begin
+  update recruiting.application_status set interview_at = now() + interval '400 days' where application_id = pg_temp.app(2);
+  raise notice 'UNEXPECTED: an interview was set over a year ahead';
+exception when check_violation then raise notice 'expected: %', sqlerrm; end $$;
+rollback to sp;
+select pg_temp.check('interview: a time over 30 days ago or over a year ahead is refused',
+  (select interview_at is null from recruiting.application_status where application_id = pg_temp.app(2)));
+reset role;
+select set_config('request.jwt.claims', '', true);
+alter table recruiting.application_status disable trigger application_status_keep_interview_fields;
+update recruiting.application_status set interview_at = now() - interval '60 days' where application_id = pg_temp.app(1);
+alter table recruiting.application_status enable trigger application_status_keep_interview_fields;
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+update recruiting.application_status set interview_where = 'Phone' where application_id = pg_temp.app(1);
+select pg_temp.check('interview: a long-passed time stays while the place changes, restamped to the editor',
+  (select interview_at < now() - interval '59 days' and interview_where = 'Phone' and interview_set_by = '11111111-1111-1111-1111-111111111111'
+     from recruiting.application_status where application_id = pg_temp.app(1)));
+update recruiting.application_status set stage_id = stage_id where application_id = pg_temp.app(1);
+select pg_temp.check('interview: an unrelated update keeps it', (select interview_where = 'Phone' from recruiting.application_status where application_id = pg_temp.app(1)));
+update recruiting.application_status set interview_at = null where application_id = pg_temp.app(1);
+select pg_temp.check('interview: clearing the time blanks the place and stamps',
+  (select interview_where is null and interview_set_by is null and interview_set_at is null from recruiting.application_status where application_id = pg_temp.app(1)));
+reset role;
+select pg_temp.check('interview: the manager view carries no interview column',
+  not exists (select 1 from information_schema.columns where table_schema = 'recruiting' and table_name = 'applications_for_managers' and column_name like 'interview%'));
+rollback;
+
 -- ----- Outcome reasons (20261203000100) ------------------------------------------------------
 -- outcome_reasons: admin and HR read the list; nobody writes it from the browser. A reason holds
 -- only while the stage is an outcome stage (Not selected, Withdrawn); the trigger stamps who and
