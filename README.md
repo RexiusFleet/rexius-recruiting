@@ -2128,6 +2128,35 @@ Checked on the local stack on 2026-12-04 as HR (one new application and one note
 another user; Refresh clears the line and the title; the user's own stage change not counted)
 and as a manager (one new application).
 
+## What Needs attention created
+
+`web/` only (2026-12-04, branch `claude/applications-needs-attention`); nothing to apply or
+deploy.
+
+An application that has sat in one open stage longer than that stage's limit gets a small
+"N d" marker by the name (N is the days in its current stage; the tooltip names the stage and
+the limit), counts towards **Needs attention** under Other in the filter rail, and comes first
+when the list is sorted by **Waiting longest**.
+
+| Stage | Limit |
+| --- | --- |
+| Applied | 5 days |
+| Reviewed | 7 days |
+| Sent to manager | 7 days |
+| Interview | 7 days |
+| Offer | 5 days |
+| Any other open stage (added or renamed later) | 10 days |
+
+Hired, Not selected, Withdrawn and Archived never need attention. The days count from when the
+application entered its current stage (`application_status.stage_since`), so moving it to the
+next stage, or back, clears the marker. For a paper application that is when it was typed in.
+The limits live in `WAIT_DAYS` in `web/app.js`; changing them is a one-line change. Nothing is
+sent, assigned or moved automatically.
+
+Checked on the local stack on 2026-12-04: an application six days in Applied and one twelve
+days in Interview were marked and filtered, Waiting longest put them first, and moving one to
+Reviewed cleared its marker.
+
 ## Manual steps in Supabase (do these in order)
 
 You need: a terminal with Node 22 or newer (the Supabase CLI runs through `npx`; the

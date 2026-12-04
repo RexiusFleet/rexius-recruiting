@@ -80,7 +80,7 @@
   var $ = function (id) { return document.getElementById(id); };
   var el = function (tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 
-  function emptyFilters() { return { q: "", forms: {}, locs: {}, pos: {}, src: {}, sent: {}, tags: {}, stages: {}, from: "", to: "", resumeOnly: false, dupOnly: false, leadOnly: false, showArchived: false }; }
+  function emptyFilters() { return { q: "", forms: {}, locs: {}, pos: {}, src: {}, sent: {}, tags: {}, stages: {}, from: "", to: "", resumeOnly: false, dupOnly: false, leadOnly: false, waitOnly: false, showArchived: false }; }
 
   // ---------- Text helpers ----------
   function toText(v) {
@@ -849,9 +849,38 @@
       if (filters.resumeOnly && !a.files.length) return false;
       if (filters.dupOnly && !(a.dups && a.dups.length)) return false;
       if (filters.leadOnly && !a.lead) return false;
+      if (filters.waitOnly && overdue(a) == null) return false;
       return true;
     });
   }
+  // Needs attention: an application still in an open stage (not hired, not a final outcome, not
+  // archived) for longer than that stage's limit, counted in whole days since it entered the
+  // stage (application_status.stage_since). Limits are by stage name, so an admin renaming a
+  // stage falls back to the default; a stage added later gets the default too.
+  var WAIT_DAYS = { "applied": 5, "reviewed": 7, "sent to manager": 7, "interview": 7, "offer": 5 };
+  var WAIT_DEFAULT = 10;
+  function waitLimit(stageId) {
+    var s = stageById[stageId];
+    if (!s || s.is_terminal || s.is_hired || s.is_archive) return null;
+    var d = WAIT_DAYS[String(s.name || "").trim().toLowerCase()];
+    return d != null ? d : WAIT_DEFAULT;
+  }
+  function daysInStage(a) {
+    var since = a.stageSince || a.when;
+    return since ? Math.floor((Date.now() - since.getTime()) / 86400000) : 0;
+  }
+  // Days over the limit (0 or more) when the application is waiting too long, else null.
+  function overdue(a) {
+    var lim = waitLimit(a.stageId);
+    if (lim == null) return null;
+    var d = daysInStage(a);
+    return d > lim ? d - lim : null;
+  }
+  function waitText(a) {
+    var d = daysInStage(a);
+    return d + (d === 1 ? " day" : " days") + " in " + stageName(a.stageId) + " (limit " + waitLimit(a.stageId) + ")";
+  }
+
   // Leads with a revisit date first (soonest on top), then leads without one, then everyone else.
   function revisitKey(a) { return a.lead ? (a.lead.revisitOn || "9999") : "~"; }
   function sortRows(rows) {
@@ -862,6 +891,7 @@
       else if (k === "name") r = a.nameKey.localeCompare(b.nameKey);
       else if (k === "status") { r = stageIndex(a.stageId) - stageIndex(b.stageId); if (!r) r = b.when - a.when; }
       else if (k === "revisit") { r = revisitKey(a).localeCompare(revisitKey(b)); if (!r) r = b.when - a.when; }
+      else if (k === "waiting") { r = (overdue(a) == null ? -1 : daysInStage(a)) - (overdue(b) == null ? -1 : daysInStage(b)); if (!r) r = b.when - a.when; }
       else if (k === "position") { r = (a.positionText || "zz").localeCompare(b.positionText || "zz"); if (!r) r = b.when - a.when; }
       return r * dir;
     });
@@ -980,6 +1010,8 @@
     $("archivedN").textContent = archivedTotal ? String(archivedTotal) : "";
     var leadTotal = apps.filter(function (a) { return a.lead; }).length;
     $("leadN").textContent = leadTotal ? String(leadTotal) : "";
+    var waitTotal = apps.filter(function (a) { return !isArchived(a) && overdue(a) != null; }).length;
+    $("waitN").textContent = waitTotal ? String(waitTotal) : "";
     var count = $("count"); count.textContent = "";
     if (apps.length) {
       count.appendChild(document.createTextNode(filtered ? rows.length.toLocaleString() + " of " + base.toLocaleString() + " applications match" : rows.length.toLocaleString() + " applications"));
@@ -1019,6 +1051,7 @@
       if (a.dups && a.dups.length) { var dup = el("span", "dup", "×" + (a.dups.length + 1)); dup.title = "Applied " + (a.dups.length + 1) + " times (same email or phone)"; tdN.appendChild(dup); }
       if (a.lead) { var star = el("span", "lead", "★"); star.title = "Good lead" + (a.lead.reason ? ": " + a.lead.reason : "") + (a.lead.revisitOn ? " (revisit " + fmtDay(a.lead.revisitOn) + ")" : ""); star.setAttribute("aria-label", "Good lead"); tdN.appendChild(star); }
       else if (a.leadDups && a.leadDups.length) { var past = el("span", "lead past", "★ earlier lead"); past.title = "An earlier application from this person is flagged as a good lead"; tdN.appendChild(past); }
+      if (overdue(a) != null) { var w = el("span", "wait", daysInStage(a) + " d"); w.title = "Needs attention: " + waitText(a); w.setAttribute("aria-label", "Needs attention, " + waitText(a)); tdN.appendChild(w); }
       tdN.appendChild(el("small", null, a.contactPurged ? "contact details removed" : (a.email || a.phone || "")));
       tr.appendChild(tdN);
       var tdD = el("td", "date", fmtDate(a.when)); tdD.title = fmtDateTime(a.when); tr.appendChild(tdD);
@@ -1935,11 +1968,12 @@
   $("resumeOnly").addEventListener("change", function () { filters.resumeOnly = this.checked; render(); });
   $("dupOnly").addEventListener("change", function () { filters.dupOnly = this.checked; render(); });
   $("leadOnly").addEventListener("change", function () { filters.leadOnly = this.checked; shown = SHOW_STEP; render(); });
+  $("waitOnly").addEventListener("change", function () { filters.waitOnly = this.checked; shown = SHOW_STEP; render(); });
   $("showArchived").addEventListener("change", function () { setShowArchived(this.checked); render(); });
   $("sort").addEventListener("change", function () { var p = this.value.split(":"); sort = { key: p[0], dir: p[1] }; render(); });
   $("clearBtn").addEventListener("click", function () {
     filters = emptyFilters();
-    $("q").value = ""; $("from").value = ""; $("to").value = ""; $("resumeOnly").checked = false; $("dupOnly").checked = false; $("leadOnly").checked = false; $("showArchived").checked = false;
+    $("q").value = ""; $("from").value = ""; $("to").value = ""; $("resumeOnly").checked = false; $("dupOnly").checked = false; $("leadOnly").checked = false; $("waitOnly").checked = false; $("showArchived").checked = false;
     buildFilterOptions(); shown = SHOW_STEP; render();
   });
   $("moreBtn").addEventListener("click", function () { shown += SHOW_STEP; render(); });
