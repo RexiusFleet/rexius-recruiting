@@ -63,7 +63,7 @@ button:disabled { cursor: default; opacity: .55; }
 .card .btn { justify-self: start; }
 
 .app { display: flex; flex-direction: column; min-height: 100%; }
-.top { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 16px 24px; flex-wrap: wrap; background: var(--band); color: var(--band-ink); }
+.top { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 16px 24px 8px; flex-wrap: wrap; background: var(--band); color: var(--band-ink); }
 .top h1 { font-size: var(--fs-xl); font-weight: 700; letter-spacing: -0.01em; margin: 0 0 2px; }
 .top .title { display: flex; align-items: center; gap: 12px; }
 .top .mark { width: 44px; height: 44px; border-radius: var(--radius); flex: none; }
@@ -117,10 +117,10 @@ body:has(#appView:not([hidden]))::before { background: var(--band); }
 
 .pipeline { padding: 12px 24px 14px; }
 .records-note { margin: -6px 0 0; padding: 0 24px 12px; }
-.bar { display: flex; height: 10px; border-radius: var(--radius-pill); overflow: hidden; background: var(--line); margin-bottom: 8px; }
+.bar { display: flex; height: 12px; border-radius: var(--radius-pill); overflow: hidden; background: var(--line); margin-bottom: 8px; }
 .bar span { display: block; height: 100%; transition: width .25s ease; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
-.chip { display: inline-flex; align-items: center; gap: 7px; padding: 4px 10px 4px 8px; border: 1px solid var(--line); border-radius: var(--radius-pill); background: var(--panel); font-size: var(--fs-sm); }
+.chip { display: inline-flex; align-items: center; gap: 7px; padding: 4px 10px 4px 8px; border: 1px solid var(--line-strong); border-radius: var(--radius-pill); background: var(--panel); font-size: var(--fs-sm); font-weight: 500; }
 .chip .dot { width: 9px; height: 9px; border-radius: 50%; }
 .chip b { font-weight: 600; }
 .chip.on { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
@@ -250,10 +250,12 @@ td.att a:hover, td.att button:hover { color: var(--accent); background: var(--ho
 .doc-history .row { gap: 12px; flex-wrap: wrap; }
 
 /* Phase 7: pages, navigation, positions, documents, reports */
-.nav { display: flex; gap: 2px; padding: 4px 24px 0; border-bottom: 1px solid var(--line); background: var(--panel); }
-.nav a { padding: 8px 14px 9px; text-decoration: none; color: var(--mute); font-weight: 500; border-bottom: 2px solid transparent; margin-bottom: -1px; }
-.nav a:hover { color: var(--ink); background: var(--hover); }
-.nav a.on { color: var(--ink); border-bottom-color: var(--accent); }
+/* The page tabs sit inside the green band, which ends in a light-green line. */
+.nav { display: flex; gap: 2px; padding: 0 24px; border-bottom: 4px solid var(--band-accent); background: var(--band); }
+.nav a { padding: 8px 14px 9px; text-decoration: none; color: var(--band-mute); font-weight: 600; border-bottom: 3px solid transparent; white-space: nowrap; }
+.nav a:hover { color: var(--band-ink); background: var(--band-hover); }
+.nav a.on { color: var(--band-ink); border-bottom-color: var(--band-accent); }
+.nav :focus-visible { outline-color: var(--band-ink); outline-offset: -2px; }
 /* Role visibility (2026-12-04). staff-only: admin and HR. spend-only: admin and advertiser (ad
    spend, cost reports). ads-staff-only: admin, HR and advertiser (Reports, postings). */
 body:not([data-role="admin"]):not([data-role="hr"]) .staff-only { display: none !important; }
@@ -454,7 +456,7 @@ table.mini tr.market-different td { color: var(--faint); }
 #reportNote { margin-top: 8px; }
 
 @media (max-width: 860px) {
-  .nav { padding: 4px 8px 0; overflow-x: auto; }
+  .nav { padding: 0 8px; overflow-x: auto; }
   .page.pad { padding: 12px 16px 32px; }
   .col-dept, .col-mgr, .col-pay, .col-open, .col-pos, .col-role, .col-upd { display: none; }
   .barrow { grid-template-columns: 100px 1fr 70px; }
