@@ -532,6 +532,7 @@
       var tr = el("tr", r._cls || "");
       t.columns.forEach(function (c) {
         var td = el("td", c.num ? "num" : "");
+        td.dataset.label = c.label; // shown beside the value when rows stack as cards on phones (styles.css)
         if (c.bar && max[c.key]) {
           var cell = el("div", "barcell");
           var bar = el("span", "bar-in"); bar.style.width = (100 * (Number(r[c.key]) || 0) / max[c.key]) + "%"; cell.appendChild(bar);

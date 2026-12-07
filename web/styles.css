@@ -506,7 +506,7 @@ table.mini tr.market-different td { color: var(--faint); }
   .chips { flex-wrap: nowrap; overflow-x: auto; margin: 0 -16px; padding: 0 16px 2px; scrollbar-width: none; }
   .chips::-webkit-scrollbar { display: none; }
   .chip { flex: none; }
-  #table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  #table thead, #posTable thead, #usersTable thead, .report-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   #table, #rows { display: block; }
   #rows tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "name st" "pos pos" "date att"; gap: 4px 12px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
   #rows td { display: block; padding: 0; border: 0; max-width: none; }
@@ -517,6 +517,44 @@ table.mini tr.market-different td { color: var(--faint); }
   #rows td.pos .tag { margin: 0 0 0 6px; }
   #rows td.date { grid-area: date; font-size: var(--fs-sm); }
   #rows td.att { grid-area: att; justify-self: end; }
+  .toolbar input[type="search"] { flex: 1 1 100%; min-width: 0; }
+  /* Positions: a card per position. Title with its status beside it, then location and applicant count, then the funnel. */
+  #posTable, #posRows { display: block; }
+  #posRows tr { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "sel name st" "sel ploc num" "sel funnel funnel"; gap: 4px 0; padding: 12px 0; border-bottom: 1px solid var(--line); }
+  #posRows td { display: block; padding: 0; border: 0; max-width: none; }
+  #posRows td.col-dept, #posRows td.col-mgr, #posRows td.col-pay, #posRows td.col-open { display: none; }
+  #posRows td.col-sel { grid-area: sel; width: auto; padding: 2px 12px 0 2px; }
+  #posRows td.name { grid-area: name; padding-right: 12px; }
+  #posRows td.st { grid-area: st; justify-self: end; }
+  #posRows td.ploc { grid-area: ploc; color: var(--mute); font-size: var(--fs-sm); }
+  #posRows td.num { grid-area: num; font-size: var(--fs-sm); }
+  #posRows td.num::before { content: "Applicants "; color: var(--mute); }
+  #posRows td.col-funnel { grid-area: funnel; padding-top: 4px; }
+  #posRows .funnel { display: flex; }
+  #posRows .fcell { flex: 1; }
+  /* Users: a card per person, each setting under its own small label. */
+  #usersTable, #usersRows { display: block; }
+  #usersRows tr { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 12px; padding: 14px 0; border-bottom: 1px solid var(--line); }
+  #usersRows td { display: block; padding: 0; border: 0; min-width: 0; }
+  #usersRows td:nth-child(1), #usersRows td:nth-child(2), #usersRows td:nth-child(5), #usersRows td:nth-child(6) { grid-column: 1 / -1; }
+  #usersRows td:nth-child(1) .linkish { font-weight: 600; font-size: var(--fs-md); white-space: normal; }
+  #usersRows td:nth-child(2) { color: var(--mute); margin-top: -6px; overflow-wrap: anywhere; }
+  #usersRows td:nth-child(n+3):nth-child(-n+5)::before { display: block; font-size: var(--fs-xs); color: var(--mute); margin-bottom: 2px; }
+  #usersRows td:nth-child(3)::before { content: "Role"; }
+  #usersRows td:nth-child(4)::before { content: "Status"; }
+  #usersRows td:nth-child(5)::before { content: "Two-factor sign-in"; }
+  #usersRows td select { width: 100%; }
+  #usersRows td .hint { display: block; white-space: normal; margin-top: 2px; }
+  #page-users .actions { flex-wrap: wrap; }
+  /* Reports: a card per row. The first column is the card's heading; every other value sits beside its column name. */
+  .report-table, .report-table tbody { display: block; }
+  .report-table tr { display: block; padding: 10px 0; border-bottom: 1px solid var(--line); }
+  .report-table td { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 2px 0 !important; border: 0; white-space: normal; text-align: right; }
+  .report-table td::before { content: attr(data-label); color: var(--mute); font-size: var(--fs-sm); text-align: left; flex: none; max-width: 55%; }
+  .report-table td:first-child { display: block; font-weight: 600; text-align: left; min-width: 0; padding-bottom: 4px !important; }
+  .report-table td:first-child::before { content: none; }
+  .report-table td:empty { display: none; }
+  .report-table .barcell { flex: 1; min-width: 0; }
   /* iPhones zoom the page into any field whose text is under 16px when it is tapped. */
   input:not([type="checkbox"]):not([type="radio"]):not([type="file"]), select, textarea { font-size: 16px !important; }
 }
