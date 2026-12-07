@@ -158,7 +158,12 @@ td.pos { max-width: 260px; }
 .status-select { padding: 4px 26px 4px 8px; border: 1px solid var(--line-strong); border-radius: var(--radius-pill); background: var(--panel); font-size: var(--fs-sm); appearance: none; -webkit-appearance: none; background-image: linear-gradient(45deg, transparent 50%, var(--mute) 50%), linear-gradient(135deg, var(--mute) 50%, transparent 50%); background-position: calc(100% - 13px) 50%, calc(100% - 9px) 50%; background-size: 4px 4px, 4px 4px; background-repeat: no-repeat; }
 .status-pill { display: inline-flex; align-items: center; gap: 7px; padding: 4px 10px 4px 8px; border: 1px solid var(--line-strong); border-radius: var(--radius-pill); background: var(--panel); font-size: var(--fs-sm); white-space: nowrap; }
 .sdot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; }
-td.att a, td.att button { text-decoration: none; background: none; border: 0; padding: 0 2px; font-size: var(--fs-md); }
+/* Drawn icons (app.js icon()): 16px, in the colour of the text around them. */
+.ico { width: 16px; height: 16px; flex: none; vertical-align: -3px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+.ico + span { margin-left: 5px; }
+td.att { white-space: nowrap; }
+td.att a, td.att button { text-decoration: none; background: none; border: 0; padding: 4px; border-radius: var(--radius-sm); color: var(--mute); line-height: 0; }
+td.att a:hover, td.att button:hover { color: var(--accent); background: var(--hover); }
 .empty { padding: 48px 24px; color: var(--mute); text-align: center; }
 .more { display: block; margin: 16px auto 0; }
 .skel { color: var(--faint); padding: 24px; }
