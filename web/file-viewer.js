@@ -52,12 +52,18 @@
   function scriptTag(lib, n) { return '<script nonce="' + n + '" src="' + lib.src + '" integrity="' + lib.sri + '" crossorigin="anonymous"><\/script>'; }
   // The whole document of the sandboxed frame. Links are dead (a click would navigate the frame
   // away), embedded HTML chunks are not rendered, and images and fonts come in as data URLs.
+  // The frame is its own document and cannot see the tracker's stylesheet, so the backdrop and
+  // text colours are read from the page's theme when the frame is built. The pages stay white.
+  function themeColor(name, fallback) {
+    var v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+    return /^#[0-9a-fA-F]{3,8}$/.test(v) ? v : fallback;
+  }
   function docxFrameHtml() {
-    var n = nonce();
+    var n = nonce(), desk = themeColor("--paper", "#f5f7f3"), ink = themeColor("--mute", "#5f6b63");
     return '<!doctype html><html><head><meta charset="utf-8">' +
       '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'nonce-' + n + '\'; style-src \'unsafe-inline\'; img-src data: blob:; font-src data: blob:">' +
-      '<style>html,body{margin:0;background:#e9ebe7;font:14px system-ui,sans-serif;color:#5f6b63}#wait{padding:32px 24px;text-align:center}' +
-      '.docx-wrapper{background:#e9ebe7!important;padding:16px!important}.docx-wrapper>section.docx{box-shadow:0 1px 4px rgba(0,0,0,.2)!important;margin-bottom:16px!important}a{pointer-events:none}</style>' +
+      '<style>html,body{margin:0;background:' + desk + ';font:14px system-ui,sans-serif;color:' + ink + '}#wait{padding:32px 24px;text-align:center}' +
+      '.docx-wrapper{background:' + desk + '!important;padding:16px!important}.docx-wrapper>section.docx{box-shadow:0 1px 4px rgba(0,0,0,.2)!important;margin-bottom:16px!important}a{pointer-events:none}</style>' +
       '</head><body><div id="wait">Preparing the preview…</div><div id="doc"></div>' +
       scriptTag(JSZIP, n) + scriptTag(DOCX, n) +
       '<script nonce="' + n + '">' + FRAME_SCRIPT + '<\/script></body></html>';
