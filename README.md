@@ -2660,6 +2660,19 @@ nothing; what is stored is what staff saved.
   read with `recruiting.match_position` (the import's rule: dropdown label, title, alias); the
   form picks that position when it is open, and otherwise puts the text in "Position as
   written", where the insert trigger links it as for any typed entry.
+- **The paper form** (since 2026-12-07, branch `claude/scan-read-form-guide`). The prompt
+  carries `FORM_GUIDE` (`supabase/functions/_shared/scan-read.mjs`): where things are on
+  Rexius' own five-page Employment Application, by section and label, which question fills
+  which box, and which parts are never copied. It says the three logos across the top (Rexius,
+  CAS, Western Mobile Storage) are on every copy and do not decide the location, that a box
+  with more than one tick is flagged for the person to settle, and that the date beside a
+  signature is neither the start date nor a date of birth. The paper form has a **Referral**
+  tick box, so the Add application form's "Heard about the job from" list has that option
+  too (reports already count a source starting "refer" as the referral channel). The form is
+  not final and a Spanish version will follow: the guide tells Claude to go by the pages where
+  they differ, and **when the form changes, update `FORM_GUIDE` and `FORM_GUIDE_VERSION`, the
+  test beside them and `docs/applicant-summary-rules.md`, then deploy the function.** The
+  blank form itself is not in this repository.
 - **A number still showing.** Claude is asked which of these it can still read anywhere on the
   pages: a Social Security number, a driver licence number, a date of birth, a bank account
   number. It reports the kind, never the number. The form then shows a warning and refuses to
@@ -2675,7 +2688,7 @@ nothing; what is stored is what staff saved.
   notes anything shaped like a Social Security number, a date of birth or a phone number and
   any five or more digits in a row, and drops a "phone" of nine digits. Options outside the
   form's lists are dropped and the start date must be a real date within a year back and two
-  years on. `npm run scan-read:test` (21 tests) covers these rules; one test reads
+  years on. `npm run scan-read:test` (22 tests) covers these rules; one test reads
   `web/index.html` so the location and source lists cannot drift from the form.
 - **What Claude sees.** This is the one place Claude receives an applicant's name and contact
   details, decided 2026-12-07, and it sees whatever else is visible on the pages; that is what
