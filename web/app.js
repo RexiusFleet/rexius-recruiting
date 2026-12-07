@@ -48,7 +48,9 @@
   var SHOW_STEP = 100;          // "Show more" step (the prototype used 250; 100 keeps the scroll short, 2026-10-30)
   var SIGNED_URL_SECONDS = 300; // resumes open through short-lived signed URLs
   var BUCKET = "recruiting-files";
-  var STAGE_COLORS = ["var(--s-new)", "var(--s-rev)", "var(--s-sent)", "var(--s-int)", "var(--s-offer)", "var(--s-hired)", "var(--s-no)", "var(--s-x)", "var(--s-arch)"];
+  // Each stage stores which colour it shows (stages.color_key); the colours are --s-<key> in
+  // styles.css. A key the stylesheet does not have, or none, shows the neutral --s-x.
+  var STAGE_COLOR_KEYS = ["new", "rev", "sent", "int", "offer", "hired", "no", "x", "arch"];
   var MANUAL_ANSWER_LABELS = { manual_notes: "Notes and skills from the paper form" }; // keys a manual entry stores in `answers`
   var SKIP_TYPES = { control_text: 1, control_head: 1, control_button: 1, control_divider: 1, control_pagebreak: 1, control_collapse: 1, control_signature: 1 };
 
@@ -165,7 +167,7 @@
     if (f.language === "es") return "Spanish";
     return "English";
   }
-  function stageColor(stageId) { var s = stageById[stageId]; if (!s) return "var(--s-x)"; return STAGE_COLORS[s.index % STAGE_COLORS.length]; }
+  function stageColor(stageId) { var s = stageById[stageId]; if (!s) return "var(--s-x)"; return "var(--s-" + (STAGE_COLOR_KEYS.indexOf(s.color_key) >= 0 ? s.color_key : "x") + ")"; }
   function stageName(stageId) { var s = stageById[stageId]; return s ? s.name : "Unknown stage"; }
   function stageIndex(stageId) { var s = stageById[stageId]; return s ? s.index : 999; }
 
@@ -491,7 +493,7 @@
   // ---------- Reference data ----------
   async function loadRefs() {
     var r = await Promise.all([
-      sb.from("stages").select("id, name, sort_order, is_terminal, is_hired, is_archive").order("sort_order"),
+      sb.from("stages").select("id, name, sort_order, is_terminal, is_hired, is_archive, color_key").order("sort_order"),
       sb.from("forms").select("id, jotform_form_id, label, language, default_location, questions, field_map, is_active, updated_at"),
       sb.from("positions").select(POSITION_COLUMNS).order("location").order("title"),
       // Names and roles only; the profiles table itself (sign-in settings) is for admins.

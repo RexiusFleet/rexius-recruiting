@@ -40,6 +40,22 @@ insert into recruiting.profiles (user_id, role, name) values ('44444444-4444-444
 select pg_temp.check('admin: can add a profile', (select count(*) from recruiting.profiles) = 4);
 insert into recruiting.stages (name, sort_order) values ('Background check', 55);
 select pg_temp.check('admin: can add a stage', (select count(*) from recruiting.stages) = 10);
+-- Stage colours (20261206000100): each stage keeps its own key, whatever its place in the list.
+select pg_temp.check('stage colours: the nine seeded stages keep the colours they had by position',
+  (select string_agg(color_key, ',' order by id) from recruiting.stages where id <= 9) = 'new,rev,sent,int,offer,hired,no,x,arch');
+select pg_temp.check('stage colours: a stage added without a key gets x', (select color_key from recruiting.stages where name = 'Background check') = 'x');
+update recruiting.stages set sort_order = 15 where id = 4;
+update recruiting.stages set sort_order = 40 where id = 2;
+update recruiting.stages set sort_order = 20 where id = 4;
+select pg_temp.check('stage colours: swapping two stages in the order leaves their keys alone',
+  (select string_agg(color_key, ',' order by sort_order) from recruiting.stages where id in (2, 4)) = 'int,rev');
+do $$ begin
+  update recruiting.stages set color_key = '#ff0000' where id = 1;
+  raise notice 'UNEXPECTED: a stage took a colour value instead of a key';
+exception when check_violation then
+  raise notice 'expected: %', sqlerrm;
+end $$;
+select pg_temp.check('stage colours: only the nine keys are accepted', (select color_key from recruiting.stages where id = 1) = 'new');
 delete from recruiting.applications where jotform_submission_id = '6000000000000000005';
 select pg_temp.check('admin: can delete an application', (select count(*) from recruiting.applications) = 4);
 rollback;

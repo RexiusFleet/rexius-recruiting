@@ -2594,6 +2594,36 @@ with the cursor still in it and was logged once; a half-finished note correction
 clearing the follow-up and then saved; Cancel on either left nothing behind when the drawer was
 reopened.
 
+## What stage colours per stage created
+
+Migration `20261206000100_stage_colour_keys.sql` and `web/app.js` (2026-12-06). Apply the
+migration with `npm run db:migrate` before the `web/` change merges; the page published before
+then reads stages with its own column list and ignores the new column.
+
+The tracker used to colour a stage by its place in the list, so adding a stage or reordering
+them changed the colour of every stage after it. Each stage now stores which colour it shows:
+
+- `stages.color_key`: one of `new`, `rev`, `sent`, `int`, `offer`, `hired`, `no`, `x`, `arch`.
+  It is a key, not a colour value: the colours are the variables `--s-<key>` in
+  `web/styles.css`, with light and dark values, and are changed there. Several stages may share
+  a key. A check constraint refuses anything else.
+- The nine seeded stages (ids 1 to 9) got the key of the colour they already showed, so nothing
+  changed on screen.
+- A stage added without a key gets `x` (the neutral brown Withdrawn uses). `web/app.js` also
+  shows `x` for a key the stylesheet does not have.
+- There is no stage editor in the tracker, so an admin sets the key in the SQL Editor:
+
+  ```sql
+  update recruiting.stages set color_key = 'int' where name = 'Background check';
+  ```
+
+- A tenth colour needs three things in one change: a new `--s-<key>` in `web/styles.css` (light
+  and both dark blocks), the key added to `stages_color_key_check`, and to `STAGE_COLOR_KEYS` in
+  `web/app.js`.
+
+`scripts/test-policies.sql` has four checks: the seeded keys, the default, a swap of two
+stages' `sort_order` leaving their keys alone, and the constraint.
+
 ## Manual steps in Supabase (do these in order)
 
 You need: a terminal with Node 22 or newer (the Supabase CLI runs through `npx`; the
