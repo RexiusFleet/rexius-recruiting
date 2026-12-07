@@ -2727,7 +2727,7 @@
   document.addEventListener("visibilitychange", function () { if (!document.hidden) checkFresh(false); });
   window.addEventListener("hashchange", route);
   registerPage("applications", {
-    show: function () { setHeader("Rexius applicants", appsMeta()); },
+    show: function () { setHeader("Rexius Applicants", appsMeta()); },
     hide: function () {}
   });
 

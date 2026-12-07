@@ -13,6 +13,9 @@
   --radius-sm: 4px; --radius: 6px; --radius-lg: 10px; --radius-pill: 999px;
   /* Inner spacing of text boxes and dropdowns: the default, and sm for ones inside table rows and toolbars of small controls. */
   --field-pad: 7px 10px; --field-pad-sm: 4px 8px;
+  /* Header band: the dark and light greens of the Rexius mark. Text on the band is white in both themes. */
+  --band: #265428; --band-ink: #ffffff; --band-mute: rgba(255, 255, 255, 0.78); --band-line: rgba(255, 255, 255, 0.3); --band-hover: rgba(255, 255, 255, 0.12);
+  --band-accent: #74c267; --band-accent-ink: #10301a;
   box-sizing: border-box;
   padding-top: env(safe-area-inset-top, 0px); padding-bottom: env(safe-area-inset-bottom, 0px);
 }
@@ -23,7 +26,7 @@
     --line: #2b352e; --line-strong: #3f4b42; --accent: #7fc392; --accent-ink: #0f1a12; --accent-soft: #223328;
     --hover: #202a24; --select: #243127; --warn-bg: #3a2d16; --warn-ink: #f1c98a; --bad: #e08a7a;
     --s-new: #e6a04a; --s-rev: #8ea2b3; --s-sent: #6f9fd0; --s-int: #a68de0; --s-offer: #5fbfbf; --s-hired: #7fc392; --s-no: #777d77; --s-x: #b59884; --s-arch: #8c846f;
-    --shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+    --shadow: 0 10px 30px rgba(0, 0, 0, 0.5); --band: #1f4623;
   }
 }
 :root[data-theme="dark"] {
@@ -32,7 +35,7 @@
   --line: #2b352e; --line-strong: #3f4b42; --accent: #7fc392; --accent-ink: #0f1a12; --accent-soft: #223328;
   --hover: #202a24; --select: #243127; --warn-bg: #3a2d16; --warn-ink: #f1c98a; --bad: #e08a7a;
   --s-new: #e6a04a; --s-rev: #8ea2b3; --s-sent: #6f9fd0; --s-int: #a68de0; --s-offer: #5fbfbf; --s-hired: #7fc392; --s-no: #777d77; --s-x: #b59884; --s-arch: #8c846f;
-  --shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+  --shadow: 0 10px 30px rgba(0, 0, 0, 0.5); --band: #1f4623;
 }
 html { scroll-padding-top: env(safe-area-inset-top, 0px); height: 100%; }
 *, *::before, *::after { box-sizing: inherit; }
@@ -60,11 +63,20 @@ button:disabled { cursor: default; opacity: .55; }
 .card .btn { justify-self: start; }
 
 .app { display: flex; flex-direction: column; min-height: 100%; }
-.top { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; padding: 20px 24px 12px; flex-wrap: wrap; }
+.top { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 16px 24px; flex-wrap: wrap; background: var(--band); color: var(--band-ink); }
 .top h1 { font-size: var(--fs-xl); font-weight: 700; letter-spacing: -0.01em; margin: 0 0 2px; }
 .top .title { display: flex; align-items: center; gap: 12px; }
 .top .mark { width: 44px; height: 44px; border-radius: var(--radius); flex: none; }
 .meta { color: var(--mute); font-size: var(--fs-sm); min-height: 18px; }
+/* On the green band: white text, light-green main button, outlined or plain buttons that lighten on hover. */
+.top .meta, .top .who { color: var(--band-mute); }
+.top :focus-visible { outline-color: var(--band-ink); }
+.top .actions > .btn, .top .menu-toggle { background: transparent; border-color: var(--band-line); color: var(--band-ink); }
+.top .actions > .btn:hover:not(:disabled), .top .menu-toggle:hover:not(:disabled) { background: var(--band-hover); color: var(--band-ink); }
+.top .actions > .btn.primary { background: var(--band-accent); border-color: var(--band-accent); color: var(--band-accent-ink); font-weight: 600; }
+.top .actions > .btn.primary:hover:not(:disabled) { background: var(--band-accent); filter: brightness(1.08); color: var(--band-accent-ink); }
+/* The strip behind the phone's status bar matches the band while the app is showing. */
+body:has(#appView:not([hidden]))::before { background: var(--band); }
 .actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .who { color: var(--mute); font-size: var(--fs-sm); margin-right: 6px; }
 .btn { background: var(--panel); border: 1px solid var(--line-strong); border-radius: var(--radius); padding: 7px 12px; font-weight: 500; }
@@ -90,18 +102,17 @@ button:disabled { cursor: default; opacity: .55; }
 @media (min-width: 861px) {
   .actions { gap: 4px; }
   .actions > .btn.primary { margin-right: 4px; }
-  .menu-items .btn { background: none; border-color: transparent; color: var(--mute); padding: 7px 10px; }
-  .menu-items .btn:hover:not(:disabled), .menu-items .btn:focus-visible { background: var(--hover); color: var(--ink); }
+  .menu-items .btn { background: none; border-color: transparent; color: var(--band-mute); padding: 7px 10px; }
+  .menu-items .btn:hover:not(:disabled), .menu-items .btn:focus-visible { background: var(--band-hover); color: var(--band-ink); }
   .who { order: 1; margin: 0 2px 0 0; }
-  body[data-page="applications"] .who { margin-left: 8px; padding-left: 16px; border-left: 1px solid var(--line-strong); line-height: 22px; }
+  body[data-page="applications"] .who { margin-left: 8px; padding-left: 16px; border-left: 1px solid var(--band-line); line-height: 22px; }
   #signOutBtn, .actions > .theme-btn { order: 2; }
-  .actions > .theme-btn { background: none; border-color: transparent; }
-  .actions > .theme-btn:hover:not(:disabled) { background: var(--hover); }
+  .top .actions > .theme-btn { border-color: transparent; color: var(--band-mute); }
 }
 /* Buttons that look like links. One style everywhere; .linkish (table names that open a dialog) is the quiet ink-coloured variant. */
 .link, .linkbtn { background: none; border: 0; padding: 0; font: inherit; color: var(--accent); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; text-align: left; }
 
-.notice { margin: 0 24px 10px; padding: 10px 14px; border-radius: var(--radius); background: var(--warn-bg); color: var(--warn-ink); display: flex; gap: 12px; align-items: center; justify-content: space-between; }
+.notice { margin: 10px 24px 10px; padding: 10px 14px; border-radius: var(--radius); background: var(--warn-bg); color: var(--warn-ink); display: flex; gap: 12px; align-items: center; justify-content: space-between; }
 .notice .btn { border-color: currentColor; background: transparent; color: inherit; }
 
 .pipeline { padding: 12px 24px 14px; }
@@ -236,7 +247,7 @@ td.att a:hover, td.att button:hover { color: var(--accent); background: var(--ho
 .doc-history .row { gap: 12px; flex-wrap: wrap; }
 
 /* Phase 7: pages, navigation, positions, documents, reports */
-.nav { display: flex; gap: 2px; padding: 0 24px; border-bottom: 1px solid var(--line); }
+.nav { display: flex; gap: 2px; padding: 4px 24px 0; border-bottom: 1px solid var(--line); background: var(--panel); }
 .nav a { padding: 8px 14px 9px; text-decoration: none; color: var(--mute); font-weight: 500; border-bottom: 2px solid transparent; margin-bottom: -1px; }
 .nav a:hover { color: var(--ink); background: var(--hover); }
 .nav a.on { color: var(--ink); border-bottom-color: var(--accent); }
@@ -435,7 +446,7 @@ table.mini tr.market-different td { color: var(--faint); }
 #reportNote { margin-top: 8px; }
 
 @media (max-width: 860px) {
-  .nav { padding: 0 8px; overflow-x: auto; }
+  .nav { padding: 4px 8px 0; overflow-x: auto; }
   .page.pad { padding: 12px 16px 32px; }
   .col-dept, .col-mgr, .col-pay, .col-open, .col-pos, .col-role, .col-upd { display: none; }
   .barrow { grid-template-columns: 100px 1fr 70px; }
@@ -464,7 +475,7 @@ table.mini tr.market-different td { color: var(--faint); }
 @media (max-width: 560px) { .form-grid { grid-template-columns: 1fr; } .form-grid .span2 { grid-column: auto; } }
 
 @media (max-width: 860px) {
-  .top { padding: 16px 16px 10px; }
+  .top { padding: 14px 16px; }
   .notice, .pipeline, .records-note { margin-left: 16px; margin-right: 16px; padding-left: 0; padding-right: 0; }
   .layout { grid-template-columns: 1fr; }
   .filters { display: none; border-right: 0; border-bottom: 1px solid var(--line); }
@@ -485,7 +496,7 @@ table.mini tr.market-different td { color: var(--faint); }
   .menu-toggle { display: inline-block; }
   .menu-items { display: none; position: absolute; right: 0; top: calc(100% + 6px); z-index: 15; min-width: 200px; padding: 6px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-lg); box-shadow: var(--shadow); }
   .menu.open .menu-items { display: grid; gap: 2px; }
-  .menu-items .btn { width: 100%; text-align: left; border-color: transparent; background: none; }
+  .menu-items .btn { width: 100%; text-align: left; border-color: transparent; background: none; color: var(--ink); }
   .menu-items .btn:hover:not(:disabled) { background: var(--hover); }
 }
 /* Phones (640px and below): the stage chips scroll sideways in one row and each application is a stacked card. */
