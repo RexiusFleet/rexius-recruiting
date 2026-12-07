@@ -186,18 +186,26 @@ typing them.
   town, job title, start and end, reason for leaving, role and responsibilities); and other
   qualifications. Anything else worth keeping, such as the hours they can work, goes in the
   notes. Written answers stay in the language they were written in.
+- **The five yes-or-no boxes** (since 2026-12-07): at least 18 years of age; able to show
+  identification and the legal right to work; whether the current employer may be contacted
+  (Yes, No or Unemployed/NA); able to do the job's duties with or without a reasonable
+  accommodation; and agreeing to the drug-free and alcohol-free workplace. An online
+  application already keeps these, for HR and admins only. From a scan Claude copies the
+  ticked box and nothing else: never an age, a status, a document or an explanation written
+  beside it, and it is told not to work an answer out from anything else on the form. They
+  show under "Full application" and in the application PDF for HR and admins. Managers never
+  see them, and a summary never receives them.
 - **The paper form.** Claude is told how Rexius' own paper application is laid out, section by
   section: which question fills which box in the tracker, and which parts are never copied
-  (the street and zip code, the age and right-to-work answers, supervisors, references, the
-  contact-your-employer and reasonable-accommodation answers, and every initials, signature
-  and signing-date line). The three logos at the top are on every copy, so they do not decide
+  (the street and zip code, supervisors, references, anything written beside the five
+  yes-or-no questions, and every initials, signature and signing-date line). The three logos at the top are on every copy, so they do not decide
   the location; the ticked box does. The description holds nothing about any applicant. The
   form is still being revised and a Spanish version is coming: the description is brought up
   to date when they arrive, and until then Claude is told to go by the page in front of it.
 - **What never comes back,** even when it is on the paper: Social Security and licence numbers,
-  dates of birth and ages, street addresses and postal codes, signatures, pay, the answers
-  about age, right to work, convictions, health and drug testing, and the names and phone
-  numbers of supervisors and references. The tracker also removes number-shaped text from the
+  dates of birth and ages, street addresses and postal codes, signatures, pay, anything about
+  citizenship, convictions, health, disability or drug testing beyond the five ticked boxes
+  above, and the names and phone numbers of supervisors and references. The tracker also removes number-shaped text from the
   notes and from every written answer itself, and if a number turns up in the licence class
   box it empties the box and warns you that a licence number is still showing on the scan.
 - **You check, you save.** Boxes Claude filled are marked, and one it was unsure of says why.

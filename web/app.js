@@ -63,6 +63,8 @@
     ["applied_before", "mAppliedBefore", "applied before", "Have you ever applied for work with Rexius or its affiliates before?"],
     ["applied_before_details", "mAppliedDetails", "earlier application", "If yes, date, location and job applied for"],
     ["contact_method", "mContact", "preferred contact", "Preferred Contact Method"],
+    ["over_18", "mOver18", "at least 18", "Are you at least 18 years of age?"],
+    ["right_to_work", "mRightToWork", "right to work", "Can you, upon hiring, provide appropriate identification documenting and verifying your identity and your legal right to work in the USA?"],
     ["forklift", "mForklift", "forklift", "Do you have forklift experience?"],
     ["herbicide_licence", "mHerbicide", "herbicide licence", "Do you have a valid Herbicide Spray Applicators License, or a valid Apprentice Herbicide Spray Applicators License?"],
     ["certifications", "mCerts", "licences and certifications", "Currently valid motor vehicle or operator licenses and trade or craft certifications"],
@@ -70,8 +72,15 @@
     ["education", "mEducation", "education", "Highest level of education"],
     ["student", "mStudent", "student", "Student, or no job experience to enter"],
     ["relevant_skills", "mSkills", "skills", "Relevant skills or experiences"],
-    ["other_qualifications", "mOtherQual", "other qualifications", "Other special qualifications related to this job or this company"]
+    ["contact_current_employer", "mContactEmployer", "contact current employer", "If presently employed, may we contact your current employer to verify employment?"],
+    ["other_qualifications", "mOtherQual", "other qualifications", "Other special qualifications related to this job or this company"],
+    ["can_fulfil_duties", "mDuties", "can do the duties", "Can you fulfill the job duties and responsibilities of the position(s) for which you are applying as they have been described to you through our written job description(s), with or without a reasonable accommodation?"],
+    ["drug_free_workplace", "mDrugFree", "drug-free workplace", "If employed, do you agree to abide by the Rexius Drug-Free and Alcohol-Free workplace standards?"]
   ];
+  // The five yes-or-no answers only HR and admins read, as on an online application, where they
+  // are raw answers outside the field map. Kept out of the field map here too: they show under
+  // "Full application" and the PDF's "Other answers", never in the manager view or a summary.
+  var MANUAL_STAFF_KEYS = ["over_18", "right_to_work", "contact_current_employer", "can_fulfil_duties", "drug_free_workplace"];
   var MANUAL_EMPLOYERS = 3;
   // Each row: the part's name in a field map, the end of its box's id, its label in the form, the question as "All answers" shows it, its longest length.
   var MANUAL_EMPLOYER_PARTS = [
@@ -97,7 +106,7 @@
           MANUAL_FIELD_MAP.employers.push(e);
         }
       }
-      add(b[0], b[3]); MANUAL_FIELD_MAP[b[0]] = b[0];
+      add(b[0], b[3]); if (MANUAL_STAFF_KEYS.indexOf(b[0]) < 0) MANUAL_FIELD_MAP[b[0]] = b[0];
     });
     add("manual_notes", "Anything else on the paper form");
   })();
@@ -2549,9 +2558,11 @@
     if (translated.length) sections.push({ title: "English translation (by Claude)", items: translated.map(function (t) { return { q: t.label || t.key, a: (t.english || "") + (t.original ? "\nOriginal: " + t.original : "") }; }) });
     var fileNames = a.files.map(fileLabel);
     sections.push({ title: "Files", text: fileNames.length ? "Sent separately from the tracker: " + fileNames.join("; ") + "." : a.filesPurged ? "Removed after six months (retention)." : "" });
-    if (staff && !manual) {
-      // Everything else the applicant answered, minus the questions already shown above.
-      var f = formById[a.formId]; var fm = (f && f.field_map) || {}; var used = {};
+    if (staff) {
+      // Everything else the applicant answered, minus the questions already shown above. For a
+      // paper application that is the form's yes-or-no answers, which are in no field map.
+      var f = formById[a.formId]; var fm = manual ? MANUAL_FIELD_MAP : ((f && f.field_map) || {}); var used = {};
+      if (manual) used.manual_notes = true;
       Object.keys(fm).forEach(function (k) {
         var v = fm[k];
         if (typeof v === "string") used[v] = true;

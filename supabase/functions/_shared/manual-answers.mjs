@@ -12,6 +12,12 @@
 // contact detail (email and phone are columns, removed after six months), no supervisor or
 // reference, and none of the never-store list (CLAUDE.md section 5).
 //
+// Five of them are the form's yes-or-no questions about age, the right to work, contacting a
+// current employer, doing the job's duties and the drug-free workplace (MANUAL_STAFF_KEYS). An
+// online application keeps the same five in its raw answers, which only HR and admins read.
+// Here they are stored but left out of the field map, so the manager view has no way to show
+// them and a summary never sends them to Claude. Only the ticked box is kept.
+//
 // The same list is written out in three other places, each compared with this one by a test
 // (npm run scan-read:test): MANUAL_BOXES and the selects' options in web/ (the Add application
 // form), and recruiting.manual_field_map() in the migration (the manager view).
@@ -26,6 +32,8 @@ export const YES_NO = ["Yes", "No"];
 export const CONTACT_METHODS = ["Phone", "Email", "Phone, Email"];
 /** "Please check your highest level of education", spelled as the online form's options. */
 export const EDUCATION = ["None", "GED", "High School Diploma", "Certification(s)", "Associates Degree", "Bachelor's Degree", "Graduate Degree"];
+/** "If presently employed, may we contact your current employer to verify employment?": the form's three boxes. */
+export const CONTACT_EMPLOYER = ["Yes", "No", "Unemployed/NA"];
 /** The two boxes above the work history; both ticked reads like the online form's answer. */
 export const STUDENT = ["I am currently a student", "I do not have job experience to enter", "I am currently a student, I do not have job experience to enter"];
 
@@ -43,7 +51,20 @@ export const MANUAL_OPTIONS = {
   herbicide_licence: YES_NO,
   education: EDUCATION,
   student: STUDENT,
+  over_18: YES_NO,
+  right_to_work: YES_NO,
+  contact_current_employer: CONTACT_EMPLOYER,
+  can_fulfil_duties: YES_NO,
+  drug_free_workplace: YES_NO,
 };
+
+/**
+ * The yes-or-no answers that only HR and admins read (2026-12-07): at least 18, able to show
+ * identification and the right to work, whether a current employer may be contacted, able to do
+ * the job's duties with or without a reasonable accommodation, and agreeing to the drug-free
+ * workplace. Stored like the rest, but in no field map.
+ */
+export const MANUAL_STAFF_KEYS = ["over_18", "right_to_work", "contact_current_employer", "can_fulfil_duties", "drug_free_workplace"];
 
 /** Longest value kept per key, in characters. A key not listed here is an option list. */
 export const MANUAL_LIMITS = {
@@ -65,18 +86,18 @@ for (let n = 1; n <= EMPLOYERS; n++) for (const p of EMPLOYER_PARTS) employerKey
 /** Every key a paper application stores besides `manual_notes`, in the paper form's order. */
 export const MANUAL_ANSWER_KEYS = [
   "worked_before", "worked_before_details", "applied_before", "applied_before_details",
-  "contact_method", "forklift", "herbicide_licence", "certifications", "licence_class",
-  "education", "student", "relevant_skills",
+  "contact_method", "over_18", "right_to_work", "forklift", "herbicide_licence", "certifications", "licence_class",
+  "education", "student", "relevant_skills", "contact_current_employer",
   ...employerKeys,
-  "other_qualifications",
+  "other_qualifications", "can_fulfil_duties", "drug_free_workplace",
 ];
 
 /** The free-text rest: whatever on the paper has no box of its own. Managers see it. */
 export const MANUAL_NOTES_KEY = "manual_notes";
 
-/** A paper application's field map: each key points at itself. */
+/** A paper application's field map: each key points at itself. The staff-only answers are not in it. */
 export const MANUAL_FIELD_MAP = {
-  ...Object.fromEntries(MANUAL_ANSWER_KEYS.filter((k) => !k.startsWith("employer_")).map((k) => [k, k])),
+  ...Object.fromEntries(MANUAL_ANSWER_KEYS.filter((k) => !k.startsWith("employer_") && !MANUAL_STAFF_KEYS.includes(k)).map((k) => [k, k])),
   employers: Array.from({ length: EMPLOYERS }, (_, i) => Object.fromEntries(EMPLOYER_PARTS.map((p) => [p, employerKey(i + 1, p)]))),
 };
 

@@ -336,6 +336,7 @@ insert into recruiting.applications (origin, submitted_at, name, email, email_no
           -- The paper form's own answers, stored under the field map's key names (2026-12-07).
           '{"manual_notes": "Ten years of mowing.", "education": "GED", "relevant_skills": "Mowers, edgers", "worked_before": "Yes", "worked_before_details": "2019, Eugene yard",
             "applied_before": "No", "licence_class": "Class A CDL", "forklift": "Yes", "contact_method": "Phone",
+            "over_18": "Yes", "right_to_work": "Yes", "contact_current_employer": "Unemployed/NA", "can_fulfil_duties": "Yes", "drug_free_workplace": "Yes",
             "employer_1_name": "Valley Bark", "employer_1_location": "Springfield, OR", "employer_1_title": "Driver", "employer_1_start": "03/2019", "employer_1_end": "11/2023",
             "employer_1_reason": "Season ended", "employer_1_responsibilities": "Deliveries",
             "employer_2_title": "Helper with no employer named",
@@ -387,7 +388,12 @@ select pg_temp.check('manual: manager view lists the employers that have a name,
    from recruiting.applications_for_managers where name = 'Paper Applicant'));
 select pg_temp.check('manual: the view has no column for the staff-only answers (forklift, contact preference, earlier work)',
   (select count(*) from information_schema.columns where table_schema = 'recruiting' and table_name = 'applications_for_managers'
-     and column_name in ('forklift', 'contact_method', 'worked_before_details', 'herbicide_licence', 'student', 'certifications', 'answers')) = 0);
+     and column_name in ('forklift', 'contact_method', 'worked_before_details', 'herbicide_licence', 'student', 'certifications', 'answers',
+                         'over_18', 'right_to_work', 'contact_current_employer', 'can_fulfil_duties', 'drug_free_workplace')) = 0);
+select pg_temp.check('manual: nothing in a manager''s row carries the yes-or-no answers only staff read',
+  (select to_jsonb(v)::text not like '%Unemployed/NA%' and to_jsonb(v)::text not like '%over_18%' and to_jsonb(v)::text not like '%right_to_work%'
+   from recruiting.applications_for_managers v where name = 'Paper Applicant')
+  and not (recruiting.manual_field_map() ?| array['over_18', 'right_to_work', 'contact_current_employer', 'can_fulfil_duties', 'drug_free_workplace']));
 select pg_temp.check('manual: a Jotform row is still read through its own form''s field map',
   (select count(*) from recruiting.applications_for_managers where origin = 'jotform' and education is not null) = 5
   and (select jsonb_array_length(employment_history) from recruiting.applications_for_managers where name = 'Priya Natarajan') = 1);

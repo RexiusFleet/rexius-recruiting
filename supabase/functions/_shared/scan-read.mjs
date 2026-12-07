@@ -106,6 +106,7 @@ What to copy:
 - language: "es" when the form is a Spanish version or the applicant's written answers are in Spanish, otherwise "en".
 - contact_method: how they prefer to be contacted: ${quoted(CONTACT_METHODS.slice(0, 2), "or")}, or "${CONTACT_METHODS[2]}" when both are chosen.
 - worked_before and applied_before: "Yes" or "No", as answered, to whether they worked for Rexius or its affiliates before and whether they applied before. worked_before_details and applied_before_details: the dates, place and job written beside each.
+- over_18, right_to_work, contact_current_employer, can_fulfil_duties and drug_free_workplace: the box ticked on five yes-or-no questions the form asks: whether they are at least 18; whether they can show identification and their legal right to work in the USA; whether a current employer may be contacted (its third choice is "Unemployed/NA"); whether they can do the job's duties with or without a reasonable accommodation; and whether they agree to the drug-free and alcohol-free workplace. Only the box, exactly as ticked, and empty when none is. Never anything written beside one of these questions, and never work an answer out from something else on the form.
 - forklift and herbicide_licence: "Yes" or "No", as answered, to forklift experience and to holding a herbicide spray applicator's licence (or the apprentice one).
 - certifications: the licences and trade or craft certifications they list, as written, by class or type and never with a number.
 - licence_class: the class or type of driver licence only, for example "Class A CDL" or "Class C". Never the licence number.
@@ -120,11 +121,11 @@ Written answers stay in the applicant's own words and in the language they were 
 
 Never copy any of these into any field, even when they are plainly written:
 - Social Security numbers, driver licence numbers and expiry dates, any other government ID number, bank details.
-- Dates of birth and ages.
+- Dates of birth and ages. The ticked box for "at least 18" is the only thing about age you copy.
 - Street addresses and postal codes, of the applicant or anyone else.
 - Signatures and initials.
 - Pay: wages asked for, earned before, or offered.
-- Answers about age, citizenship or the right to work, arrests and convictions, health, disability or fitness for the duties, drug testing, and whether a current employer may be contacted.
+- Anything about citizenship or immigration status, arrests and convictions, health, disability or an accommodation, or drug testing, other than the five ticked boxes named above: no explanation, document, date or detail written beside those questions or anywhere else, in notes or in any field.
 - Names and phone numbers of supervisors and references.
 
 sensitive_visible: staff are meant to black out some things before scanning. If you can read a Social Security number ("ssn"), a driver licence number ("licence_number"), a date of birth ("date_of_birth") or a bank account or routing number ("bank") anywhere on the pages, list which kinds. Never write the number or date itself anywhere in your answer. Blacked-out or empty boxes do not count.
@@ -164,7 +165,7 @@ Tick boxes: a box is chosen when it has a check, an X, a filled-in square, or a 
 - "Phone Number" with boxes Home and Cell: phone. "Alternate Phone Number": use it for phone only when the Phone Number line is empty. Never give both.
 - "Email Address": email.
 - "Preferred Contact Method" with boxes Phone and Email: contact_method.
-- Page 2 opens with Yes or No questions. "Are you at least 18 years of age?" and "Can you, upon hiring, provide appropriate identification documenting and verifying your identity and your legal right to work in the USA?": never copy either answer. "Do you have forklift experience?": forklift. "Do you have a valid Herbicide Spray Applicators License, or a valid Apprentice Herbicide Spray Applicators License?": herbicide_licence.
+- Page 2 opens with Yes or No questions. "Are you at least 18 years of age?": over_18. "Can you, upon hiring, provide appropriate identification documenting and verifying your identity and your legal right to work in the USA?": right_to_work. The ticked box only for both. "Do you have forklift experience?": forklift. "Do you have a valid Herbicide Spray Applicators License, or a valid Apprentice Herbicide Spray Applicators License?": herbicide_licence.
 - "Please list any currently valid and special motor vehicle, operator licenses or trade/craft certifications you hold": certifications, as written, without any licence or certificate number.
 - "Driving a Company Vehicle", with a line "Class or Type of License": licence_class, the class or type only (for example "Class A CDL"). If a licence number is written there, leave licence_class empty and report licence_number under sensitive_visible. The paragraph below it authorises a driving-record check and ends with a Signature and a Date: copy neither.
 
@@ -174,17 +175,17 @@ Tick boxes: a box is chosen when it has a check, an X, a filled-in square, or a 
 4. Work History (pages 3 and 4)
 - Boxes "I am currently a student" and "I do not have job experience to enter": student.
 - "Please list any relevant skills or experiences related to the role you are applying to": relevant_skills.
-- "If presently employed, may we contact your current employer to verify employment?": never copy the answer.
+- "If presently employed, may we contact your current employer to verify employment?" with boxes Yes, No and Unemployed/NA: contact_current_employer.
 - Three numbered employer blocks, each with Name of Employer, Location, Phone number, Your Job Title, Supervisor's Name, Supervisor's Title, Start Date (MM/YEAR), End Date (MM/YEAR), Reason for leaving, and "Please describe your role and responsibilities". Block 1 fills employer_1_name, employer_1_location, employer_1_title, employer_1_start, employer_1_end, employer_1_reason and employer_1_responsibilities, from Name of Employer, Location, Your Job Title, Start Date, End Date, Reason for leaving and the role and responsibilities; block 2 fills the employer_2_… fields and block 3 the employer_3_… fields the same way. A block left blank leaves its fields empty. Never the employer's phone number, and never the supervisor's name or title. An employer's phone number is never the applicant's phone.
 - "If you have any other Professional References not listed above, please list them here": copy nothing from it.
 - "References Agreement and Release" ends with a Signature and a Date: copy neither.
 - "You may comment on any other special qualifications you have related to this job or this company": other_qualifications.
 
 5. Job-Related Background (page 4)
-- "Can you fulfill the job duties and responsibilities of the position(s) for which you are applying ... with or without a reasonable accommodation?": never copy the answer.
+- "Can you fulfill the job duties and responsibilities of the position(s) for which you are applying ... with or without a reasonable accommodation?" with boxes Yes and No: can_fulfil_duties, the ticked box only. Never copy anything written beside it.
 
 6. Agreement and Release, and 7. Alcohol and Drug Testing Consent Form (page 5)
-- Printed terms with Initials lines, a Yes or No question about the drug-free and alcohol-free workplace, and Signature and Date lines. Copy nothing from this page.
+- Printed terms with Initials lines, and Signature and Date lines: copy none of them. Section 6 ends with one question, "do you agree to abide by the Rexius Drug-Free and Alcohol-Free workplace standards?", with boxes Yes and No: drug_free_workplace, the ticked box only. Nothing else comes from this page.
 
 Anything the applicant wrote that none of the fields above takes, such as the days and hours they can work, a fourth employer or a remark in a margin: notes. Most forms leave notes empty.
 
