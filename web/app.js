@@ -1242,16 +1242,38 @@
     lab.appendChild(el("span", "hint", hint));
     return lab;
   }
-  function fileIcon(f) { return f.kind === "resume" ? "📄" : f.kind === "scan" ? "🖨️" : "📎"; }
+  // Small drawn icons (16px, drawn in the text colour) instead of emoji, which look different on every system.
+  var ICON_PATHS = {
+    file: ["M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z", "M14 3v5h5", "M9 13h6M9 17h6"],
+    form: ["M8 5H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2", "M9 3h6a1 1 0 0 1 1 1v2a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z", "M8 12h8M8 16h5"],
+    scan: ["M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2", "M7 12h10"],
+    clip: ["M21 11.5l-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l8.6-8.6a3.7 3.7 0 0 1 5.2 5.2l-8.6 8.6a1.8 1.8 0 0 1-2.6-2.6l7.9-7.9"]
+  };
+  function icon(name) {
+    var NS = "http://www.w3.org/2000/svg";
+    var svg = document.createElementNS(NS, "svg");
+    svg.setAttribute("class", "ico"); svg.setAttribute("viewBox", "0 0 24 24"); svg.setAttribute("aria-hidden", "true");
+    (ICON_PATHS[name] || ICON_PATHS.file).forEach(function (d) { var p = document.createElementNS(NS, "path"); p.setAttribute("d", d); svg.appendChild(p); });
+    return svg;
+  }
+  // A link-style button with an icon and, optionally, text after it.
+  function iconButton(name, text) {
+    var b = el("button", "link"); b.type = "button";
+    b.appendChild(icon(name));
+    if (text) b.appendChild(el("span", null, text));
+    return b;
+  }
+  function fileIcon(f) { return f.kind === "resume" ? "file" : f.kind === "scan" ? "scan" : "clip"; }
   function fileLabel(f) { return (f.kind === "scan" ? "Scan: " : "") + (f.original_name || fileName(f.storage_path)); }
   function formTag(a) {
     var t = el("span", "tag" + (a.origin === "manual" ? " manual" : ""), a.form);
     if (a.origin === "manual") t.title = "Typed in from a paper application" + (a.enteredAt ? " on " + fmtDate(a.enteredAt) : "");
     return t;
   }
-  function fileButton(f, label) {
-    var b = el("button", "link", label);
-    b.type = "button"; b.title = f.original_name || fileName(f.storage_path);
+  function fileButton(f, text) {
+    var b = iconButton(fileIcon(f), text);
+    if (!text) b.setAttribute("aria-label", fileLabel(f));
+    b.title = f.original_name || fileName(f.storage_path);
     b.addEventListener("click", function (e) { e.stopPropagation(); viewFile(f); });
     return b;
   }
@@ -1269,8 +1291,8 @@
   // The application PDF in the Files column: built on click from the tracker's data, exactly as
   // the drawer's Download button builds it, and shown in the viewer instead of saved.
   function applicationButton(a) {
-    var b = el("button", "link", "📋");
-    b.type = "button"; b.title = "Application (PDF)"; b.setAttribute("aria-label", "Application PDF for " + a.name);
+    var b = iconButton("form");
+    b.title = "Application (PDF)"; b.setAttribute("aria-label", "Application PDF for " + a.name);
     b.addEventListener("click", function (e) { e.stopPropagation(); viewApplication(a.id); });
     return b;
   }
@@ -1371,7 +1393,7 @@
       var tdS = el("td", "st"); tdS.appendChild(statusControl(a)); tr.appendChild(tdS);
       var tdA = el("td", "att");
       tdA.appendChild(applicationButton(a));
-      a.files.forEach(function (f) { tdA.appendChild(fileButton(f, fileIcon(f))); });
+      a.files.forEach(function (f) { tdA.appendChild(fileButton(f)); });
       tr.appendChild(tdA);
       rowOpens(tr, function () { openDrawer(a.id); }, "Open " + a.name);
       frag.appendChild(tr);
@@ -1835,7 +1857,7 @@
   function filesSection(body, a, manual) {
     var sec = section(body, "Files and links");
     var links = el("div", "links");
-    a.files.forEach(function (f) { links.appendChild(fileButton(f, fileIcon(f) + " " + fileLabel(f))); });
+    a.files.forEach(function (f) { links.appendChild(fileButton(f, fileLabel(f))); });
     if (!a.files.length) links.appendChild(el("div", "meta", a.filesPurged ? "Files were removed after six months (retention). The original submission in Jotform still has them." : manual ? "No scan or resume attached." : "No resume uploaded."));
     var pl = el("span"); pl.id = "portfolioLink"; links.appendChild(pl);
     if (safeHref(a.jotformUrl)) { var jl = el("a", null, "Open in Jotform inbox"); jl.href = a.jotformUrl; jl.target = "_blank"; jl.rel = "noopener"; links.appendChild(jl); }
@@ -2715,7 +2737,7 @@
     fmtDate: fmtDate, fmtDay: fmtDay, fmtDateTime: fmtDateTime, ymd: ymd, oregonYmd: oregonYmd, safeHref: safeHref, rowOpens: rowOpens, relTime: relTime, errText: errText, fileName: fileName,
     notice: notice, clearNotice: clearNotice, downloadCsv: downloadCsv, csvCell: csvCell,
     registerPage: registerPage, go: go, setHeader: setHeader, showDrawer: showDrawer, closeDrawer: closeDrawer, openApplicant: openApplicant,
-    section: section, kv: kv, stageColor: stageColor, stageName: stageName, positionSelect: positionSelect,
+    section: section, kv: kv, stageColor: stageColor, icon: icon, iconButton: iconButton, stageName: stageName, positionSelect: positionSelect,
     state: function () { return { session: session, profile: profile, role: role, staff: staff, seesSpend: seesSpend, adsWork: adsWork, seesAiCost: seesAiCost, stages: stages, stageById: stageById, forms: forms, formById: formById, positions: positions, positionById: positionById, profileNames: profileNames, apps: apps, appById: appById, lastLoaded: lastLoaded }; },
     // Re-read positions (after an edit on the Positions page) and refresh the applications' matched titles.
     reloadPositions: async function () {

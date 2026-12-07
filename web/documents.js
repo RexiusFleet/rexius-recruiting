@@ -82,7 +82,7 @@
       tr.appendChild(el("td", "num", String(d.version)));
       tr.appendChild(el("td", "col-upd date", RR.fmtDate(new Date(d.updated_at))));
       var tdT = el("td");
-      if (isFile(d)) { var b = el("button", "link", "📄 " + RR.fileName(d.storage_path)); b.type = "button"; b.title = "View " + d.title; b.addEventListener("click", function (e) { e.stopPropagation(); viewFile(d); }); tdT.appendChild(b); }
+      if (isFile(d)) { var b = RR.iconButton("file", RR.fileName(d.storage_path)); b.title = "View " + d.title; b.addEventListener("click", function (e) { e.stopPropagation(); viewFile(d); }); tdT.appendChild(b); }
       else tdT.appendChild(el("span", "meta", "Text"));
       tr.appendChild(tdT);
       RR.rowOpens(tr, function () { openDocument(d.id); }, "Open " + d.title);
@@ -126,7 +126,7 @@
       if (d.retired_at) body.appendChild(retiredBox(d));
       var sec = RR.section(body, "Content");
       var links = el("div", "links");
-      if (isFile(d)) { var b = el("button", "link", "📄 View " + RR.fileName(d.storage_path)); b.type = "button"; b.addEventListener("click", function () { viewFile(d); }); links.appendChild(b); links.appendChild(el("div", "hint", "Opens here in the tracker, with a Download button.")); }
+      if (isFile(d)) { var b = RR.iconButton("file", "View " + RR.fileName(d.storage_path)); b.addEventListener("click", function () { viewFile(d); }); links.appendChild(b); links.appendChild(el("div", "hint", "Opens here in the tracker, with a Download button.")); }
       sec.appendChild(links);
       var used = el("div", "hint"); used.hidden = true; sec.appendChild(used);
       usedBy(d).then(function (ps) {
@@ -171,7 +171,7 @@
       if (v.title !== d.title) li.appendChild(el("div", "hint", "Titled “" + v.title + "” then."));
       var acts = el("div", "row");
       if (v.storage_path) {
-        var b = el("button", "link", "📄 " + RR.fileName(v.storage_path)); b.type = "button";
+        var b = RR.iconButton("file", RR.fileName(v.storage_path));
         b.addEventListener("click", function () { viewFile({ title: d.title, storage_path: v.storage_path, versionLabel: "version " + v.version }); });
         acts.appendChild(b);
       } else {
