@@ -78,6 +78,28 @@ function json(status: number, body: Json): Response {
   return new Response(JSON.stringify(body), { status, headers: { ...CORS, "content-type": "application/json" } });
 }
 
+/**
+ * Reads and drops what is left of the request body, at most `max` bytes, before a refusal goes
+ * back. On the hosted project a response sent while a body of 1 MB or more is still arriving
+ * unread never reaches the caller (a gateway error or a request that hangs for a minute; seen
+ * 2026-12-07), so every refusal that comes before the body has been read drains it first.
+ * Nothing is kept in memory. A body past `max` is not read to the end, so its sender gets no
+ * answer; the Add application form never sends one (it checks the size before it asks).
+ */
+async function discardBody(req: Request, max: number): Promise<void> {
+  if (!req.body || req.bodyUsed) return;
+  try {
+    const reader = req.body.getReader();
+    let seen = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      seen += value?.byteLength ?? 0;
+      if (seen > max) { await reader.cancel(); break; }
+    }
+  } catch { /* the connection went away; there is nobody to answer */ }
+}
+
 function env(name: string): string | undefined {
   const v = Deno.env.get(name);
   return v && v.trim() ? v.trim() : undefined;
@@ -105,30 +127,32 @@ function apiErrorText(err: unknown): string {
 Deno.serve(async (req: Request): Promise<Response> => {
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
   if (req.method !== "POST") return json(405, { error: "POST only" });
+  // A refusal before the body is read: drain the body, then answer.
+  const refuse = async (status: number, body: Json): Promise<Response> => { await discardBody(req, MAX_BODY_BYTES); return json(status, body); };
 
   const supabaseUrl = env("SUPABASE_URL");
   const serviceKey = env("SUPABASE_SERVICE_ROLE_KEY");
   const anonKey = env("SUPABASE_ANON_KEY");
   const apiKey = env("ANTHROPIC_API_KEY_RECRUITING");
-  if (!supabaseUrl || !serviceKey || !anonKey) return json(503, { error: "function not configured (Supabase environment)" });
-  if (!apiKey) return json(503, { error: "function not configured (ANTHROPIC_API_KEY_RECRUITING)" });
+  if (!supabaseUrl || !serviceKey || !anonKey) return refuse(503, { error: "function not configured (Supabase environment)" });
+  if (!apiKey) return refuse(503, { error: "function not configured (ANTHROPIC_API_KEY_RECRUITING)" });
 
   // 1. Who is calling: admin or hr with a two-factor session, nobody else. Checked before the
-  //    body is read, so nobody else can make the function take in a large upload.
+  //    body is read into memory, so nobody else can make the function hold a large upload.
   const token = (req.headers.get("authorization") ?? "").replace(/^Bearer\s+/i, "").trim();
-  if (!token) return json(401, { error: "sign in first" });
+  if (!token) return refuse(401, { error: "sign in first" });
   const asUser = createClient(supabaseUrl, anonKey, { global: { headers: { Authorization: `Bearer ${token}` } }, auth: { persistSession: false } });
   const who = await asUser.auth.getUser(token);
-  if (who.error || !who.data.user) return json(401, { error: "invalid session" });
+  if (who.error || !who.data.user) return refuse(401, { error: "invalid session" });
   const role = await asUser.schema("recruiting").rpc("current_role");
-  if (role.error) { console.error(`[${FUNCTION}] current_role: ${role.error.message}`); return json(500, { error: "could not check your role" }); }
-  if (role.data !== "admin" && role.data !== "hr") return json(403, { error: "only HR and admins can read a scan" });
+  if (role.error) { console.error(`[${FUNCTION}] current_role: ${role.error.message}`); return refuse(500, { error: "could not check your role" }); }
+  if (role.data !== "admin" && role.data !== "hr") return refuse(403, { error: "only HR and admins can read a scan" });
   const requestedBy = who.data.user.id;
   const isAdmin = role.data === "admin";
 
   // 2. The files.
   const declared = Number(req.headers.get("content-length") ?? "0");
-  if (declared > MAX_BODY_BYTES) return json(413, { error: `the scan is too large to read (over ${Math.round(MAX_TOTAL_BYTES / 1048576)} MB); type the application in instead` });
+  if (declared > MAX_BODY_BYTES) return refuse(413, { error: `the scan is too large to read (over ${Math.round(MAX_TOTAL_BYTES / 1048576)} MB); type the application in instead` });
   let body: Json;
   try { body = await req.json(); } catch { return json(400, { error: "body must be JSON" }); }
   const checked = checkFiles(body?.files);
