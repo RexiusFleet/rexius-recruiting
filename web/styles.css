@@ -277,6 +277,8 @@ body:not([data-page="applications"]) .apps-only { display: none !important; }
 .toolbar input[type="search"] { min-width: 220px; }
 .toolbar .grow { flex: 1; }
 .tablewrap { overflow-x: auto; }
+/* Tables on the other pages sit on white with a thin frame, like the applications list. */
+.tablewrap > table, .report-table { background: var(--panel); border: 1px solid var(--line); }
 .page.pad th:first-child, .page.pad td:first-child { padding-left: 10px; }
 .page.pad th:last-child, .page.pad td:last-child { padding-right: 10px; }
 .page.pad th { top: 0; }
@@ -554,6 +556,10 @@ table.mini tr.market-different td { color: var(--faint); }
   #usersRows td:nth-child(5)::before { content: "Two-factor sign-in"; }
   #usersRows td select { width: 100%; }
   #usersRows td .hint { display: block; white-space: normal; margin-top: 2px; }
+
+  /* Card lists keep the white background, with room at the sides. */
+  .tablewrap > table, .report-table { padding: 0 12px; }
+  .tablewrap > table tbody tr:last-child, .report-table tbody tr:last-child { border-bottom: 0 !important; }
 
   /* Applications with no matched position: a card per text, with the link controls underneath. */
   #unmatchedTable, #unmatchedRows { display: block; }
