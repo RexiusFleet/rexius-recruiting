@@ -18,10 +18,12 @@
 //     was never sent ("P999") and one with no stated fact;
 //   * a translate request (the schema has "translation"): the message marked "(stub)";
 //   * a scan read (the schema has "sensitive_visible"; Edge Function recruiting-scan-read, pointed
-//     here with SCAN_READ_API_BASE): an invented applicant, "Stub Applicant", with one field marked
-//     unsure, and in the notes a few numbers the function must remove. STUB_READ changes it:
-//     sensitive (also reports a Social Security number as visible), unreadable (not an
-//     application), partial (only a name and a phone number that is not ten digits).
+//     here with SCAN_READ_API_BASE): an invented applicant, "Stub Applicant", with the paper
+//     form's own answers (education, two employers and so on), two fields marked unsure, and in
+//     the notes a few numbers the function must remove. STUB_READ changes it: sensitive (also
+//     reports a Social Security number as visible), licence (a number in the licence class box,
+//     which the function must drop and report), unreadable (not an application), partial (only
+//     a name and a phone number that is not ten digits).
 // STUB_MODE: ok (default), refusal (stop_reason refusal), badjson (text that is not JSON),
 // slow (answers after 20 seconds), auth (401, as for a wrong key), ratelimit (429, as when the
 // workspace's spend cap is reached).
@@ -89,6 +91,8 @@ function summaryResult(prompt, system) {
 // What a scan read returns. The files themselves are never looked at.
 function readResult(body) {
   const blank = { readable: true, problem: "", name: "", email: "", phone: "", city: "", state: "", location: "", position: "", source: "", source_detail: "", referred_by: "", available_start: "", language: "en", notes: "", unsure: [], sensitive_visible: [] };
+  // Every other text field the schema asks for (the paper form's own answers), empty.
+  for (const [k, v] of Object.entries(body.output_config?.format?.schema?.properties || {})) if (!(k in blank) && v?.type === "string") blank[k] = "";
   if (readMode === "unreadable") return { ...blank, readable: false, problem: "(stub) The pages are not a job application." };
   if (readMode === "partial") return { ...blank, name: "Stub Applicant", phone: "555-0142", unsure: [{ field: "email", reason: "(stub) the address is smudged" }] };
   const titles = (/Eugene\/Springfield: ([^\n]*)/.exec(userText(body)) || [])[1] || "";
@@ -98,8 +102,14 @@ function readResult(body) {
     name: "Stub Applicant", email: "stub.applicant@example.com", phone: "(541) 555-0142", city: "Springfield", state: "OR",
     location: "Eugene/Springfield", position: titles.split("; ")[0] || "Yard Associate", source: "Other", source_detail: "(stub) A sign on the truck",
     referred_by: "", available_start: soon, language: "es",
-    notes: "(stub) Jardines del Valle, ayudante, 03/2019 - 11/2023\nClass B CDL\nThe function must remove these: 123-45-6789, licence 7654321, (541) 555-0199",
-    unsure: [{ field: "phone", reason: "(stub) the last digit could be 2 or 7" }],
+    worked_before: "No", applied_before: "Yes", applied_before_details: "(stub) 2024, Eugene, yard",
+    contact_method: "Phone", forklift: "Yes", herbicide_licence: "No", certifications: "(stub) Forklift card",
+    licence_class: readMode === "licence" ? "Class B 7654321" : "Class B CDL", education: "High School Diploma", relevant_skills: "(stub) Cargador, riego",
+    employer_1_name: "(stub) Jardines del Valle", employer_1_location: "Springfield, OR", employer_1_title: "Ayudante", employer_1_start: "03/2019", employer_1_end: "11/2023",
+    employer_1_reason: "(stub) Terminó la temporada", employer_1_responsibilities: "(stub) Corte de césped y riego",
+    employer_2_name: "(stub) Valley Bark", employer_2_title: "Driver", employer_2_start: "2016", employer_2_end: "2019",
+    notes: "(stub) Disponible lunes a viernes\nThe function must remove these: 123-45-6789, licence 7654321, (541) 555-0199",
+    unsure: [{ field: "phone", reason: "(stub) the last digit could be 2 or 7" }, { field: "employer_2_title", reason: "(stub) could be Driver or Diver" }],
     sensitive_visible: readMode === "sensitive" ? ["ssn"] : [],
   };
 }

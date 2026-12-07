@@ -426,7 +426,33 @@
       <label>Can start <input type="date" id="mStart"></label>
       <label>Language of the form <select id="mLanguage"><option value="en">English</option><option value="es">Spanish</option></select></label>
       <label>Received on <input type="date" id="mReceived" required></label>
-      <label class="span2">Notes and skills from the form <textarea id="mNotes" maxlength="4000" placeholder="Experience, skills, availability, anything written on the form worth keeping. Managers see this."></textarea></label>
+      <h3 class="form-sub">The rest of the form <span class="hint">Fill in what the paper says; leave the rest empty.</span></h3>
+      <label>Worked for Rexius before <select id="mWorkedBefore"><option value="">Not answered</option><option>Yes</option><option>No</option></select></label>
+      <label>When, where and as what <input type="text" id="mWorkedDetails" maxlength="300"></label>
+      <label>Applied to Rexius before <select id="mAppliedBefore"><option value="">Not answered</option><option>Yes</option><option>No</option></select></label>
+      <label>When, where and for which job <input type="text" id="mAppliedDetails" maxlength="300"></label>
+      <label>Prefers to be contacted by <select id="mContact">
+        <option value="">Not answered</option><option>Phone</option><option>Email</option><option value="Phone, Email">Phone or email</option>
+      </select></label>
+      <label>Highest education <select id="mEducation">
+        <option value="">Not answered</option>
+        <option>None</option><option>GED</option><option>High School Diploma</option><option>Certification(s)</option>
+        <option>Associates Degree</option><option>Bachelor's Degree</option><option>Graduate Degree</option>
+      </select></label>
+      <label>Forklift experience <select id="mForklift"><option value="">Not answered</option><option>Yes</option><option>No</option></select></label>
+      <label>Herbicide spray licence <select id="mHerbicide"><option value="">Not answered</option><option>Yes</option><option>No</option></select></label>
+      <label>Driver licence class or type <input type="text" id="mLicence" maxlength="60" placeholder="Class A CDL. Never the number."></label>
+      <label>Student or no job experience <select id="mStudent">
+        <option value="">Neither box ticked</option>
+        <option value="I am currently a student">Currently a student</option>
+        <option value="I do not have job experience to enter">No job experience to enter</option>
+        <option value="I am currently a student, I do not have job experience to enter">Both boxes ticked</option>
+      </select></label>
+      <label class="span2">Licences and certifications <textarea id="mCerts" class="short" maxlength="600" placeholder="By class or type, never a number."></textarea></label>
+      <label class="span2">Relevant skills and experience <textarea id="mSkills" maxlength="2000"></textarea></label>
+      <div class="span2 emp-list" id="mEmployers"></div>
+      <label class="span2">Other qualifications <textarea id="mOtherQual" class="short" maxlength="1500"></textarea></label>
+      <label class="span2">Anything else on the form <textarea id="mNotes" class="short" maxlength="4000" placeholder="Hours available, can start right away, anything written on the form that has no box above. Managers see this."></textarea></label>
       <label class="span2">Resume, if one came with it <input type="file" id="mResume" accept="application/pdf,image/*,.doc,.docx"></label>
     </div>
     <div class="err" id="addError" role="alert"></div>

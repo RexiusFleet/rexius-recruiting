@@ -11,6 +11,8 @@
 //   FORM_GUIDE   where things are on Rexius' own paper form, inside SYSTEM_PROMPT. The form is
 //                still being revised and a Spanish version is coming: when either lands, this
 //                is the one place to bring up to date (and FORM_GUIDE_VERSION with it).
+//   FIELDS       the form's boxes a read fills. The ones a paper application stores in `answers`
+//                (education, employers and so on) are listed in manual-answers.mjs.
 //   parseRead    Claude's answer checked again here: only the form's fields, each trimmed and
 //                capped, option lists held to the form's options, the start date a real date, and
 //                anything shaped like a Social Security number, a licence number or a date of
@@ -21,6 +23,11 @@
 // answers about age, work authorisation, convictions, health and drug policy (CLAUDE.md section
 // 5). Claude does see whatever is visible on the scan, which is why staff black those out first
 // and why Claude reports the kind of number it can still see (never the number).
+
+import {
+  CONTACT_METHODS, EDUCATION, MANUAL_ANSWER_KEYS, MANUAL_OPTIONS, STUDENT,
+  manualLimit, manualMultiline,
+} from "./manual-answers.mjs";
 
 /** Files in one read. More than 20 image or document blocks changes the API's image rules. */
 export const MAX_FILES = 10;
@@ -42,7 +49,8 @@ export const READ_TYPES = Object.keys(TYPES);
 export const LOCATIONS = ["Eugene/Springfield", "Central Oregon", "Lake Oswego", "CAS"];
 export const SOURCES = ["Indeed.com", "Rexius.com", "Google", "Facebook", "Craigslist.com", "I am a Previous Employee", "Walk In", "Referral", "Other"];
 /** The boxes a read can fill, in the order the form shows them. */
-export const FIELDS = ["name", "email", "phone", "city", "state", "location", "position", "source", "source_detail", "referred_by", "available_start", "notes"];
+/** The form's boxes a read can fill: the applicant and the job, then the answers the paper form shares with the online one (manual-answers.mjs), then the notes. */
+export const FIELDS = ["name", "email", "phone", "city", "state", "location", "position", "source", "source_detail", "referred_by", "available_start", ...MANUAL_ANSWER_KEYS, "notes"];
 export const SENSITIVE_KINDS = ["ssn", "licence_number", "date_of_birth", "bank"];
 
 const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
@@ -74,6 +82,12 @@ export function checkFiles(files) {
   return { blocks, bytes, count: files.length };
 }
 
+/** "a", "b" or "c" */
+function quoted(list, word) {
+  const q = list.map((v) => `"${v}"`);
+  return q.length > 1 ? `${q.slice(0, -1).join(", ")} ${word} ${q[q.length - 1]}` : q.join("");
+}
+
 const PROMPT_HEAD = `You read scanned or photographed paper job applications for the HR team at Rexius, a landscape and forest-products company in Oregon with locations in Eugene/Springfield, Central Oregon (Bend) and Lake Oswego.
 
 HR is typing a paper application into its applicant tracker. Your reading fills in the form so they do not have to type all of it. An HR coordinator then checks every box against the paper before saving, so the most useful thing you can do is copy exactly what is written and say where you could not read it. A confident wrong guess is worse than a blank: phone numbers and email addresses are used to find earlier applications from the same person, and one wrong digit hides them.
@@ -90,7 +104,19 @@ What to copy:
 - referred_by: the name of the person who referred them, when one is given.
 - available_start: the date they can start, as YYYY-MM-DD, only when a date is written. For "immediately", "ASAP" or similar leave it empty and say so in notes.
 - language: "es" when the form is a Spanish version or the applicant's written answers are in Spanish, otherwise "en".
-- notes: what else the form says that HR and a hiring manager would want, as short plain lines, one fact per line, in the language it was written in (do not translate): work history (employer, job title, dates, the reason for leaving as written), skills and equipment, licences and certifications by class or type (for example "Class A CDL", "forklift"), education, days and hours available, whether they worked at or applied to Rexius before, and how they prefer to be contacted. Facts only, in the applicant's own wording where you can; no opinion of the applicant. At most about 3,000 characters.
+- contact_method: how they prefer to be contacted: ${quoted(CONTACT_METHODS.slice(0, 2), "or")}, or "${CONTACT_METHODS[2]}" when both are chosen.
+- worked_before and applied_before: "Yes" or "No", as answered, to whether they worked for Rexius or its affiliates before and whether they applied before. worked_before_details and applied_before_details: the dates, place and job written beside each.
+- forklift and herbicide_licence: "Yes" or "No", as answered, to forklift experience and to holding a herbicide spray applicator's licence (or the apprentice one).
+- certifications: the licences and trade or craft certifications they list, as written, by class or type and never with a number.
+- licence_class: the class or type of driver licence only, for example "Class A CDL" or "Class C". Never the licence number.
+- education: the highest level of education, as one of ${quoted(EDUCATION, "or")}.
+- student: "${STUDENT[0]}" or "${STUDENT[1]}" when that box is chosen, or "${STUDENT[2]}" when both are.
+- relevant_skills: the skills and experience they describe, as written.
+- employer_1_… to employer_3_…: up to three employers in the order the form gives them. For each: name (the employer), location (its town, and state when written; never a street), title (their job title), start and end (as written, such as "03/2019" or "present"), reason (the reason for leaving, as written) and responsibilities (their role and what they did, as written). Leave every part of an employer the form does not have empty.
+- other_qualifications: what they add about other qualifications for the job or the company.
+- notes: anything else on the form that HR and a hiring manager would want and that has no field above, as short plain lines, one fact per line: days and hours available, "can start immediately", a fourth employer, something written in a margin. Empty when there is nothing else. Never repeat here what you put in another field. At most about 1,500 characters.
+
+Written answers stay in the applicant's own words and in the language they were written in (do not translate), facts only, with no opinion of the applicant. A field with listed options takes one of them exactly as listed, whatever language the form is in, or stays empty when the form does not answer it. On a form that is not Rexius' own, put each fact in the field that fits it and the rest in notes.
 
 Never copy any of these into any field, even when they are plainly written:
 - Social Security numbers, driver licence numbers and expiry dates, any other government ID number, bank details.
@@ -107,7 +133,7 @@ unsure: one entry for each field you could not read with confidence, with a shor
 
 readable: false when the files are not a job application, or nothing on them can be read (blank, too blurred, cut off). Then say why in problem in one plain sentence and leave every other field empty. Otherwise true, with problem empty.`;
 
-/** Which paper form FORM_GUIDE describes. Change it whenever the guide changes. */
+/** Which paper form FORM_GUIDE describes. Change it when the form it describes changes. */
 export const FORM_GUIDE_VERSION = "Employment Application, five pages, as revised by 2026-12-07 (English)";
 
 /**
@@ -129,7 +155,7 @@ Tick boxes: a box is chosen when it has a check, an X, a filled-in square, or a 
 - "What position are you applying for?", a line: position.
 - "How did you learn about this job position?" with boxes Indeed.com, Rexius.com, Google, Facebook, Craigslist.com, I am a Previous Employee, Walk In, Referral, Other: source. What is written on the line after "Other:" is source_detail. If more than one box is chosen, give the first of them in that order, list source under unsure and name the boxes chosen.
 - "Who referred you? (They must be a current employee.)": referred_by.
-- "Have you ever worked for Rexius or its affiliates before?" and "Have you ever applied for work with Rexius or its affiliates before?", each Yes or No with a line for the dates, location and job: one line each in notes, with what was written.
+- "Have you ever worked for Rexius or its affiliates before?" and "Have you ever applied for work with Rexius or its affiliates before?", each Yes or No with a line for the dates, location and job: worked_before and applied_before from the boxes, worked_before_details and applied_before_details from the lines.
 
 2. Personal Information (pages 1 and 2)
 - "Available Start Date": available_start. It is the only date on the form that answers it.
@@ -137,28 +163,30 @@ Tick boxes: a box is chosen when it has a check, an X, a filled-in square, or a 
 - "Address", on lines labelled Street Address, City, State, Zip Code: city and state only. Never the street or the zip code.
 - "Phone Number" with boxes Home and Cell: phone. "Alternate Phone Number": use it for phone only when the Phone Number line is empty. Never give both.
 - "Email Address": email.
-- "Preferred Contact Method" with boxes Phone and Email: a line in notes.
-- Page 2 opens with Yes or No questions. "Are you at least 18 years of age?" and "Can you, upon hiring, provide appropriate identification documenting and verifying your identity and your legal right to work in the USA?": never copy either answer. "Do you have forklift experience?" and "Do you have a valid Herbicide Spray Applicators License, or a valid Apprentice Herbicide Spray Applicators License?": a line each in notes.
-- "Please list any currently valid and special motor vehicle, operator licenses or trade/craft certifications you hold": notes, as written, without any licence or certificate number.
-- "Driving a Company Vehicle", with a line "Class or Type of License": notes, the class or type only (for example "Class A CDL"). If a licence number is written there, leave it out and report licence_number under sensitive_visible. The paragraph below it authorises a driving-record check and ends with a Signature and a Date: copy neither.
+- "Preferred Contact Method" with boxes Phone and Email: contact_method.
+- Page 2 opens with Yes or No questions. "Are you at least 18 years of age?" and "Can you, upon hiring, provide appropriate identification documenting and verifying your identity and your legal right to work in the USA?": never copy either answer. "Do you have forklift experience?": forklift. "Do you have a valid Herbicide Spray Applicators License, or a valid Apprentice Herbicide Spray Applicators License?": herbicide_licence.
+- "Please list any currently valid and special motor vehicle, operator licenses or trade/craft certifications you hold": certifications, as written, without any licence or certificate number.
+- "Driving a Company Vehicle", with a line "Class or Type of License": licence_class, the class or type only (for example "Class A CDL"). If a licence number is written there, leave licence_class empty and report licence_number under sensitive_visible. The paragraph below it authorises a driving-record check and ends with a Signature and a Date: copy neither.
 
 3. Education and Training (page 2)
-- "Please check your highest level of education" with boxes None, GED, High School Diploma, Certification(s), Associate's Degree, Bachelor's Degree, Graduate Degree: a line in notes.
+- "Please check your highest level of education" with boxes None, GED, High School Diploma, Certification(s), Associate's Degree, Bachelor's Degree, Graduate Degree: education, from the chosen box (the option for Associate's Degree is listed as "Associates Degree"). If more than one is chosen, give the highest of them.
 
 4. Work History (pages 3 and 4)
-- Boxes "I am currently a student" and "I do not have job experience to enter": a line in notes for one that is chosen.
-- "Please list any relevant skills or experiences related to the role you are applying to": notes.
+- Boxes "I am currently a student" and "I do not have job experience to enter": student.
+- "Please list any relevant skills or experiences related to the role you are applying to": relevant_skills.
 - "If presently employed, may we contact your current employer to verify employment?": never copy the answer.
-- Three numbered employer blocks, each with Name of Employer, Location, Phone number, Your Job Title, Supervisor's Name, Supervisor's Title, Start Date (MM/YEAR), End Date (MM/YEAR), Reason for leaving, and "Please describe your role and responsibilities". For each block that is filled in, write notes lines with the employer, its town, the job title, the start and end dates, the reason for leaving and the role as written. Never the employer's phone number, and never the supervisor's name or title. An employer's phone number is never the applicant's phone.
+- Three numbered employer blocks, each with Name of Employer, Location, Phone number, Your Job Title, Supervisor's Name, Supervisor's Title, Start Date (MM/YEAR), End Date (MM/YEAR), Reason for leaving, and "Please describe your role and responsibilities". Block 1 fills employer_1_name, employer_1_location, employer_1_title, employer_1_start, employer_1_end, employer_1_reason and employer_1_responsibilities, from Name of Employer, Location, Your Job Title, Start Date, End Date, Reason for leaving and the role and responsibilities; block 2 fills the employer_2_… fields and block 3 the employer_3_… fields the same way. A block left blank leaves its fields empty. Never the employer's phone number, and never the supervisor's name or title. An employer's phone number is never the applicant's phone.
 - "If you have any other Professional References not listed above, please list them here": copy nothing from it.
 - "References Agreement and Release" ends with a Signature and a Date: copy neither.
-- "You may comment on any other special qualifications you have related to this job or this company": notes.
+- "You may comment on any other special qualifications you have related to this job or this company": other_qualifications.
 
 5. Job-Related Background (page 4)
 - "Can you fulfill the job duties and responsibilities of the position(s) for which you are applying ... with or without a reasonable accommodation?": never copy the answer.
 
 6. Agreement and Release, and 7. Alcohol and Drug Testing Consent Form (page 5)
 - Printed terms with Initials lines, a Yes or No question about the drug-free and alcohol-free workplace, and Signature and Date lines. Copy nothing from this page.
+
+Anything the applicant wrote that none of the fields above takes, such as the days and hours they can work, a fourth employer or a remark in a margin: notes. Most forms leave notes empty.
 
 The Date beside each Signature is the day the form was signed. It is never the start date, and it is not a date of birth, so it does not count for sensitive_visible. This form asks for no Social Security number, date of birth or driver licence number. If one is written anywhere all the same, report its kind under sensitive_visible and copy it nowhere.`;
 
@@ -169,7 +197,7 @@ export const SYSTEM_PROMPT = [PROMPT_HEAD, FORM_GUIDE, PROMPT_TAIL].join("\n\n")
 export const READ_SCHEMA = {
   type: "object",
   additionalProperties: false,
-  required: ["readable", "problem", "name", "email", "phone", "city", "state", "location", "position", "source", "source_detail", "referred_by", "available_start", "language", "notes", "unsure", "sensitive_visible"],
+  required: ["readable", "problem", "name", "email", "phone", "city", "state", "location", "position", "source", "source_detail", "referred_by", "available_start", "language", ...MANUAL_ANSWER_KEYS, "notes", "unsure", "sensitive_visible"],
   properties: {
     readable: { type: "boolean" },
     problem: { type: "string" },
@@ -185,6 +213,7 @@ export const READ_SCHEMA = {
     referred_by: { type: "string" },
     available_start: { type: "string" },
     language: { type: "string", enum: ["en", "es"] },
+    ...Object.fromEntries(MANUAL_ANSWER_KEYS.map((k) => [k, MANUAL_OPTIONS[k] ? { type: "string", enum: ["", ...MANUAL_OPTIONS[k]] } : { type: "string" }])),
     notes: { type: "string" },
     unsure: {
       type: "array",
@@ -309,6 +338,26 @@ export function parseRead(text, today) {
   const rawStart = line(o.available_start, 40);
   fields.available_start = startDate(rawStart, today);
   if (rawStart && !fields.available_start) doubt("available_start", "the start date read from the scan is not a usable date");
+  // The answers the paper form shares with the online one: an option list is held to its
+  // options, and a written answer gets the notes' number scrub, on one line unless it is a box
+  // people write several lines in.
+  for (const key of MANUAL_ANSWER_KEYS) {
+    const options = MANUAL_OPTIONS[key];
+    if (options) { fields[key] = options.includes(o[key]) ? o[key] : ""; continue; }
+    const text = scrubNotes(o[key], manualMultiline(key) ? manualLimit(key) : 4000);
+    fields[key] = manualMultiline(key) ? text : text.replace(/\s*\n+\s*/g, " ").slice(0, manualLimit(key)).trim();
+  }
+  // The licence box takes a class or type. Something shaped like a number there is dropped by
+  // the import's rule, and it means a licence number is probably still readable on the scan.
+  const licence = typeof o.licence_class === "string" ? o.licence_class : "";
+  if (/\d{5,}/.test(licence) || /\[number removed\]/.test(fields.licence_class)) {
+    fields.licence_class = "";
+    unsure.set("licence_class", "what was written here looks like a licence number; this box takes the class or type only");
+    if (!sensitive.includes("licence_number")) sensitive.push("licence_number");
+  } else if (licence.trim().length > manualLimit("licence_class")) {
+    fields.licence_class = "";
+    unsure.set("licence_class", "too long for a licence class or type; read it from the paper");
+  }
   fields.notes = scrubNotes(o.notes);
 
   const filled = FIELDS.filter((f) => fields[f]).length;

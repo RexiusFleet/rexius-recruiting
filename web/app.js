@@ -51,7 +51,56 @@
   // Each stage stores which colour it shows (stages.color_key); the colours are --s-<key> in
   // styles.css. A key the stylesheet does not have, or none, shows the neutral --s-x.
   var STAGE_COLOR_KEYS = ["new", "rev", "sent", "int", "offer", "hired", "no", "x", "arch"];
-  var MANUAL_ANSWER_LABELS = { manual_notes: "Notes and skills from the paper form" }; // keys a manual entry stores in `answers`
+  // What a paper application (origin = manual) stores in `answers`: the questions the paper form
+  // shares with the online one, under the field map's own key names, so the drawer, the PDF, the
+  // manager view and the summary read it like an online application. The list lives in
+  // supabase/functions/_shared/manual-answers.mjs; npm run scan-read:test compares the two.
+  // Each row: key in `answers`, the Add application form's box, what a scan read calls it, and
+  // the question as "All answers" shows it.
+  var MANUAL_BOXES = [
+    ["worked_before", "mWorkedBefore", "worked for Rexius before", "Have you ever worked for Rexius or its affiliates before?"],
+    ["worked_before_details", "mWorkedDetails", "earlier Rexius work", "If yes, dates of employment, location and job title"],
+    ["applied_before", "mAppliedBefore", "applied before", "Have you ever applied for work with Rexius or its affiliates before?"],
+    ["applied_before_details", "mAppliedDetails", "earlier application", "If yes, date, location and job applied for"],
+    ["contact_method", "mContact", "preferred contact", "Preferred Contact Method"],
+    ["forklift", "mForklift", "forklift", "Do you have forklift experience?"],
+    ["herbicide_licence", "mHerbicide", "herbicide licence", "Do you have a valid Herbicide Spray Applicators License, or a valid Apprentice Herbicide Spray Applicators License?"],
+    ["certifications", "mCerts", "licences and certifications", "Currently valid motor vehicle or operator licenses and trade or craft certifications"],
+    ["licence_class", "mLicence", "licence class", "Class or Type of License"],
+    ["education", "mEducation", "education", "Highest level of education"],
+    ["student", "mStudent", "student", "Student, or no job experience to enter"],
+    ["relevant_skills", "mSkills", "skills", "Relevant skills or experiences"],
+    ["other_qualifications", "mOtherQual", "other qualifications", "Other special qualifications related to this job or this company"]
+  ];
+  var MANUAL_EMPLOYERS = 3;
+  // Each row: the part's name in a field map, the end of its box's id, its label in the form, the question as "All answers" shows it, its longest length.
+  var MANUAL_EMPLOYER_PARTS = [
+    ["name", "Name", "Employer", "Name of Employer", 200],
+    ["location", "Location", "Town", "Location", 200],
+    ["title", "Title", "Job title", "Your Job Title", 200],
+    ["start", "Start", "Started (MM/YYYY)", "Start Date", 40],
+    ["end", "End", "Ended (MM/YYYY)", "End Date", 40],
+    ["reason", "Reason", "Reason for leaving", "Reason for leaving", 300],
+    ["responsibilities", "Role", "Role and responsibilities", "Role and responsibilities", 1000]
+  ];
+  function employerKey(n, part) { return "employer_" + n + "_" + part; }
+  function employerBox(n, suffix) { return "mEmp" + n + suffix; }
+  // Every stored key in the paper form's order, the label "All answers" gives it, and the field map.
+  var MANUAL_KEYS = [], MANUAL_ANSWER_LABELS = {}, MANUAL_FIELD_MAP = { employers: [] };
+  (function () {
+    function add(key, label) { MANUAL_KEYS.push(key); MANUAL_ANSWER_LABELS[key] = label; }
+    MANUAL_BOXES.forEach(function (b) {
+      if (b[0] === "other_qualifications") {
+        for (var n = 1; n <= MANUAL_EMPLOYERS; n++) {
+          var e = {};
+          MANUAL_EMPLOYER_PARTS.forEach(function (p) { e[p[0]] = employerKey(n, p[0]); add(e[p[0]], "Employer " + n + ": " + p[3]); });
+          MANUAL_FIELD_MAP.employers.push(e);
+        }
+      }
+      add(b[0], b[3]); MANUAL_FIELD_MAP[b[0]] = b[0];
+    });
+    add("manual_notes", "Anything else on the paper form");
+  })();
   var SKIP_TYPES = { control_text: 1, control_head: 1, control_button: 1, control_divider: 1, control_pagebreak: 1, control_collapse: 1, control_signature: 1 };
 
   // ---------- State ----------
@@ -1665,7 +1714,7 @@
   // Staff read the cleaned answers through the form's field_map; managers get the same facts
   // pre-extracted by the view.
   function detailsFromAnswers(a, answers) {
-    var f = formById[a.formId]; var fm = (f && f.field_map) || {}; var es = a.language === "es";
+    var f = formById[a.formId]; var fm = a.origin === "manual" ? MANUAL_FIELD_MAP : ((f && f.field_map) || {}); var es = a.language === "es" && a.origin !== "manual";
     var get = function (key) { var q = fm[key]; return q && typeof q === "string" ? answers[q] : undefined; };
     var txt = function (key, lang) { var t = toText(get(key)); return lang && es ? firstLang(t) : t; };
     var employers = (fm.employers || []).map(function (e) {
@@ -2433,7 +2482,8 @@
     var f = formById[a.formId]; var qs = (f && f.questions) || {};
     var never = {}; (((f && f.field_map) || {}).never_import || []).forEach(function (q) { never[String(q)] = true; });
     var ids = Object.keys(answers);
-    ids.sort(function (x, y) { var ox = qs[x] ? parseInt(qs[x].order, 10) : 9999, oy = qs[y] ? parseInt(qs[y].order, 10) : 9999; return ox - oy; });
+    var order = function (q) { if (qs[q]) return parseInt(qs[q].order, 10); var i = MANUAL_KEYS.indexOf(q); return i < 0 ? 9999 : i; };
+    ids.sort(function (x, y) { return order(x) - order(y); });
     var out = [];
     ids.forEach(function (q) {
       var meta = qs[q]; var type = meta ? meta.type : "";
@@ -2569,8 +2619,34 @@
   // nothing is read out of it afterwards. Before saving, staff may have Claude read the chosen
   // scan to fill the boxes ("Reading the scan" below); what they save is what they checked.
   var OTHER_POSITION = "__other__";
+  // The three employer blocks of the paper form, built once. Each is folded until it is wanted.
+  function buildEmployerBoxes() {
+    var host = $("mEmployers"); if (!host || host.firstChild) return;
+    for (var n = 1; n <= MANUAL_EMPLOYERS; n++) {
+      var d = el("details"); d.id = "mEmp" + n;
+      d.appendChild(el("summary", null, "Employer " + n));
+      var grid = el("div", "form-grid");
+      MANUAL_EMPLOYER_PARTS.forEach(function (p) {
+        var wide = p[0] === "title" || p[0] === "reason" || p[0] === "responsibilities";
+        var label = el("label", wide ? "span2" : null, p[2] + " ");
+        var box = el(p[0] === "responsibilities" ? "textarea" : "input");
+        if (box.tagName === "INPUT") box.type = "text"; else box.className = "short";
+        box.id = employerBox(n, p[1]); box.maxLength = p[4];
+        label.appendChild(box); grid.appendChild(label);
+      });
+      d.appendChild(grid); host.appendChild(d);
+    }
+  }
+  // Every box that feeds `answers`, as [key, box id, what a read calls it].
+  function manualAnswerBoxes() {
+    var out = MANUAL_BOXES.map(function (b) { return [b[0], b[1], b[2]]; });
+    for (var n = 1; n <= MANUAL_EMPLOYERS; n++) MANUAL_EMPLOYER_PARTS.forEach(function (p) { out.push([employerKey(n, p[0]), employerBox(n, p[1]), "employer " + n]); });
+    return out;
+  }
   function openAddModal() {
+    buildEmployerBoxes();
     var f = $("addForm"); f.reset();
+    for (var n = 1; n <= MANUAL_EMPLOYERS; n++) $("mEmp" + n).open = n === 1;
     $("mState").value = "OR"; $("mReceived").value = ymd(new Date()); $("mReceived").max = ymd(new Date());
     $("addError").textContent = ""; $("mEmailDup").textContent = ""; $("mPhoneDup").textContent = "";
     fillPositionOptions();
@@ -2725,15 +2801,21 @@
     }
     // True when the person has put something in this box themselves.
     function theirs(id) { return !!touched[id] && !!$(id).value.trim(); }
+    function keep(name) { if (kept.indexOf(name) < 0) kept.push(name); }
+    // A mark on a box inside a folded employer block opens the block.
+    function show(id) { var d = $(id).closest("details"); if (d) d.open = true; }
     function put(id, field, name) {
       var v = f[field] || "";
-      if (!v) { if (why[field] && !theirs(id)) { doubts++; markField(id, "Could not be read: " + why[field], true); } return; }
-      if (theirs(id)) { kept.push(name); return; }
-      $(id).value = v; filled++; mark(id, field);
+      if (!v) { if (why[field] && !theirs(id)) { doubts++; markField(id, "Could not be read: " + why[field], true); show(id); } return; }
+      if (theirs(id)) { keep(name); return; }
+      $(id).value = v;
+      if ($(id).value !== v) { $(id).value = ""; return; } // a list without this option: leave it for the person
+      filled++; mark(id, field); show(id);
     }
     put("mName", "name", "name"); put("mEmail", "email", "email"); put("mPhone", "phone", "phone");
     put("mCity", "city", "city"); put("mState", "state", "state");
     put("mReferredBy", "referred_by", "referred by"); put("mStart", "available_start", "start date"); put("mNotes", "notes", "notes");
+    manualAnswerBoxes().forEach(function (b) { put(b[1], b[0], b[2]); });
 
     if (!touched.mLocation) {
       if (f.location) { $("mLocation").value = f.location; fillPositionOptions(); filled++; mark("mLocation", "location"); }
@@ -2787,6 +2869,12 @@
     var source = $("mSource").value || null;
     var email = $("mEmail").value.trim() || null, phone = $("mPhone").value.trim() || null;
     var notes = $("mNotes").value.trim();
+    // The licence box takes a class or type. The import drops anything there that looks like a
+    // number (five digits in a row); here the person is asked to take it out.
+    if (/\d{5,}/.test($("mLicence").value)) { errBox.textContent = "The licence box takes the class or type only (for example Class A CDL), never the licence number. Take the number out."; $("mLicence").focus(); return; }
+    var answers = {};
+    manualAnswerBoxes().forEach(function (b) { var v = $(b[1]).value.trim(); if (v) answers[b[0]] = v; });
+    if (notes) answers.manual_notes = notes;
     var scans = Array.prototype.slice.call($("mScan").files || []);
     var resume = ($("mResume").files || [])[0] || null;
     var files = scans.map(function (f) { return { file: f, kind: "scan" }; });
@@ -2802,7 +2890,7 @@
       source: source, source_detail: source === "Other" ? ($("mSourceDetail").value.trim() || null) : null,
       referred_by: $("mReferredBy").value.trim() || null, available_start: $("mStart").value || null,
       language: $("mLanguage").value, has_resume: false,
-      answers: notes ? { manual_notes: notes } : {}
+      answers: answers
     };
     var btn = $("addSave"); btn.disabled = true; btn.textContent = "Saving…";
     var ins = await sb.from("applications").insert(row).select("id").single();

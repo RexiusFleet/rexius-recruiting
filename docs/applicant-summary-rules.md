@@ -38,11 +38,14 @@ From the application, and nothing else:
 - the form, the date it was received, the position and location applied for;
 - the city and state the applicant lives in;
 - the available start date, highest education, and the student or "no job experience" box;
-- relevant skills, licences and certifications, other qualifications, and the notes HR typed in
-  from a paper form;
+- relevant skills, licences and certifications, other qualifications, and the other notes HR
+  typed in from a paper form;
 - whether they worked at or applied to Rexius before, with the details they gave;
 - forklift experience, herbicide spray licence, and driver licence class;
 - employment history: employer, location, job title, dates, duties and reason for leaving.
+
+A paper application typed in by HR is read the same way: since 2026-12-07 its answers are kept
+one to a box like an online application's, so the summary gets the same list and nothing more.
 
 ## What Claude never receives
 
@@ -175,9 +178,14 @@ typing them.
   you which kind and will not save with that scan until you choose a blacked-out one (or say
   it is not one).
 - **What comes back.** Only the form's boxes: name, email, phone, city and state, location,
-  position, how they heard, referred by, start date, language, and notes on work history,
-  skills, licences by class, education, availability and how they prefer to be contacted, in
-  the language they were written in.
+  position, how they heard, referred by, start date and language; then the answers the paper
+  form shares with the online one, each in its own box (since 2026-12-07): worked at or applied
+  to Rexius before, with the details; preferred contact method; forklift experience; herbicide
+  spray licence; licences and certifications; driver licence class or type; highest education;
+  the student and "no job experience" boxes; relevant skills; up to three employers (employer,
+  town, job title, start and end, reason for leaving, role and responsibilities); and other
+  qualifications. Anything else worth keeping, such as the hours they can work, goes in the
+  notes. Written answers stay in the language they were written in.
 - **The paper form.** Claude is told how Rexius' own paper application is laid out, section by
   section: which question fills which box in the tracker, and which parts are never copied
   (the street and zip code, the age and right-to-work answers, supervisors, references, the
@@ -190,12 +198,13 @@ typing them.
   dates of birth and ages, street addresses and postal codes, signatures, pay, the answers
   about age, right to work, convictions, health and drug testing, and the names and phone
   numbers of supervisors and references. The tracker also removes number-shaped text from the
-  notes itself.
+  notes and from every written answer itself, and if a number turns up in the licence class
+  box it empties the box and warns you that a licence number is still showing on the scan.
 - **You check, you save.** Boxes Claude filled are marked, and one it was unsure of says why.
   Nothing is saved until you press Save, and what is saved is what you checked. Handwriting is
   misread sometimes: compare the phone number and the email with the paper every time, because
   the duplicate check depends on them.
-- **No opinion.** The notes are facts copied from the form. Claude is told to add no view of
+- **No opinion.** The answers and the notes are facts copied from the form. Claude is told to add no view of
   the applicant, and nothing is scored or ranked.
 
 ## Where the data goes

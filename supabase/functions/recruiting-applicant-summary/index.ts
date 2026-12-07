@@ -57,6 +57,7 @@
 
 import Anthropic from "npm:@anthropic-ai/sdk@1.3.0";
 import { createClient } from "npm:@supabase/supabase-js@2.118.0";
+import { MANUAL_FIELD_MAP } from "../_shared/manual-answers.mjs";
 
 declare const EdgeRuntime: { waitUntil(p: Promise<unknown>): void } | undefined;
 
@@ -285,7 +286,9 @@ function clip(s: string, max = MAX_ANSWER_CHARS): string {
 }
 
 function buildInput(app: Application, form: Form | null, position: Position | null, description: Description | null, catalog: CatalogEntry[]): { prompt: string; catalogText: string | null; items: Item[] } {
-  const fm = (form?.field_map ?? {}) as Record<string, unknown>;
+  // A paper application has no form row: its answers sit under the field map's own key names
+  // (_shared/manual-answers.mjs), so the same allowlist reads it. Nothing outside that map is sent.
+  const fm = (app.origin === "manual" ? MANUAL_FIELD_MAP : form?.field_map ?? {}) as Record<string, unknown>;
   const answers = app.answers ?? {};
   const get = (key: string): string => {
     const q = fm[key];
@@ -322,7 +325,7 @@ function buildInput(app: Application, form: Form | null, position: Position | nu
   written("licence_class", "Driver licence class or type", get("licence_class"), true);
   written("certifications", "Licences and certifications", get("certifications"), false);
   written("other_qualifications", "Other qualifications", get("other_qualifications"), false);
-  written("notes", "Notes typed in from the paper form", toText(answers["manual_notes"]), true);
+  written("notes", "Other notes typed in from the paper form", toText(answers["manual_notes"]), true);
 
   const employers = Array.isArray(fm.employers) ? fm.employers as Record<string, string>[] : [];
   const jobs: string[] = [];
