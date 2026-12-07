@@ -176,7 +176,16 @@ typing them.
   it is not one).
 - **What comes back.** Only the form's boxes: name, email, phone, city and state, location,
   position, how they heard, referred by, start date, language, and notes on work history,
-  skills, licences by class, education and availability, in the language they were written in.
+  skills, licences by class, education, availability and how they prefer to be contacted, in
+  the language they were written in.
+- **The paper form.** Claude is told how Rexius' own paper application is laid out, section by
+  section: which question fills which box in the tracker, and which parts are never copied
+  (the street and zip code, the age and right-to-work answers, supervisors, references, the
+  contact-your-employer and reasonable-accommodation answers, and every initials, signature
+  and signing-date line). The three logos at the top are on every copy, so they do not decide
+  the location; the ticked box does. The description holds nothing about any applicant. The
+  form is still being revised and a Spanish version is coming: the description is brought up
+  to date when they arrive, and until then Claude is told to go by the page in front of it.
 - **What never comes back,** even when it is on the paper: Social Security and licence numbers,
   dates of birth and ages, street addresses and postal codes, signatures, pay, the answers
   about age, right to work, convictions, health and drug testing, and the names and phone
