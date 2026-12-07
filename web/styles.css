@@ -128,33 +128,36 @@ body:has(#appView:not([hidden]))::before { background: var(--band); }
 .chip.tucked { border-style: dashed; color: var(--mute); }
 
 .layout { display: grid; grid-template-columns: 236px 1fr; flex: 1; min-height: 0; border-top: 1px solid var(--line); }
-.filters { border-right: 1px solid var(--line); padding: 16px 18px 24px; background: var(--panel); }
-.filters h2 { font-size: var(--fs-sm); font-weight: 600; margin: 14px 0 6px; color: var(--mute); }
+/* The filter panel is tinted and the list sits on white, so the two read as separate areas. */
+.filters { border-right: 1px solid var(--line-strong); padding: 16px 18px 24px; background: var(--select); }
+.filters h2 { font-size: var(--fs-xs); font-weight: 600; margin: 14px 0 6px; color: var(--accent); text-transform: uppercase; letter-spacing: .06em; }
 .filters h2:first-child { margin-top: 0; }
-.filters input[type="search"], .filters input[type="date"], .filters select { width: 100%; padding: var(--field-pad); border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--paper); }
+.filters input[type="search"], .filters input[type="date"], .filters select { width: 100%; padding: var(--field-pad); border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--panel); }
 .check { display: flex; align-items: center; gap: 7px; padding: 3px 0; cursor: pointer; }
 .check input { margin: 0; }
 .check .n { margin-left: auto; color: var(--faint); font-size: var(--fs-xs); }
+.filters .check .n { color: var(--mute); }
 .opt-list { max-height: 190px; overflow: auto; padding-right: 4px; }
 .daterange { display: grid; grid-template-columns: 1fr; gap: 6px; }
 .filters .clear { margin-top: 16px; width: 100%; }
 .filters-toggle { display: none; }
 
-.list { min-width: 0; padding: 0 0 40px; }
+.list { min-width: 0; padding: 0 0 40px; background: var(--panel); }
 .list-head { display: flex; justify-content: space-between; align-items: center; padding: 10px 24px; color: var(--mute); font-size: var(--fs-sm); gap: 12px; flex-wrap: wrap; }
 .list-head .fresh { color: var(--ink); font-weight: 600; margin-right: auto; }
 .list-head .fresh[hidden] { display: none; }
 .list-head select { padding: var(--field-pad-sm); border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--panel); }
 table { width: 100%; border-collapse: collapse; }
 th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--line); vertical-align: middle; }
-th { font-weight: 600; color: var(--mute); font-size: var(--fs-sm); position: sticky; top: env(safe-area-inset-top, 0px); background: var(--paper); z-index: 2; white-space: nowrap; }
+th { font-weight: 600; color: var(--ink); font-size: var(--fs-xs); text-transform: uppercase; letter-spacing: .05em; position: sticky; top: env(safe-area-inset-top, 0px); background: var(--hover); border-bottom: 2px solid var(--line-strong); z-index: 2; white-space: nowrap; }
 th:first-child, td:first-child { padding-left: 24px; }
 th:last-child, td:last-child { padding-right: 24px; }
 tbody tr { cursor: pointer; }
 tbody tr:hover { background: var(--hover); }
 tbody tr.selected { background: var(--select); }
+tbody tr.selected td:first-child { box-shadow: inset 4px 0 0 var(--accent); }
 tbody tr.picked { background: var(--select); }
-td.name { font-weight: 600; white-space: nowrap; max-width: 240px; overflow: hidden; text-overflow: ellipsis; }
+td.name { font-weight: 700; white-space: nowrap; max-width: 240px; overflow: hidden; text-overflow: ellipsis; }
 td.name small { display: block; font-weight: 400; color: var(--mute); font-size: var(--fs-xs); }
 td.date { white-space: nowrap; color: var(--mute); }
 td.pos { max-width: 260px; }
@@ -517,6 +520,7 @@ table.mini tr.market-different td { color: var(--faint); }
   #rows td { display: block; padding: 0; border: 0; max-width: none; }
   #rows td.col-loc, #rows td.col-src, #rows td.col-sel { display: none; }
   #rows td.name { grid-area: name; width: auto; }
+  #rows tr.selected td:first-child { box-shadow: none; }
   #rows td.st { grid-area: st; }
   #rows td.pos { grid-area: pos; width: auto; }
   #rows td.pos .tag { margin: 0 0 0 6px; }
