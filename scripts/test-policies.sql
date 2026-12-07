@@ -1028,6 +1028,58 @@ select pg_temp.check('forms: every form has the four keys the summary reads',
   (select count(*) from recruiting.forms where field_map ?& array['certifications', 'worked_before_details', 'applied_before_details', 'other_qualifications']) = (select count(*) from recruiting.forms));
 rollback;
 
+-- ----- Reading a paper application's scan: the usage log (2026-12-07) ----------------------
+begin;
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+select pg_temp.check('admin: reads scan-read usage', (select count(*) from recruiting.scan_reads) = 1);
+savepoint sp;
+do $$ begin
+  insert into recruiting.scan_reads (files, bytes_in) values (1, 1);
+  raise notice 'UNEXPECTED: admin inserted scan-read usage';
+exception when insufficient_privilege then
+  raise notice 'expected: %', sqlerrm;
+end $$;
+rollback to sp;
+savepoint sp2;
+do $$ begin
+  delete from recruiting.scan_reads;
+  raise notice 'UNEXPECTED: admin deleted scan-read usage';
+exception when insufficient_privilege then
+  raise notice 'expected: %', sqlerrm;
+end $$;
+rollback to sp2;
+select pg_temp.check('admin: cannot add or remove scan-read usage (only the function writes it)', (select count(*) from recruiting.scan_reads) = 1);
+select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
+select pg_temp.check('hr: sees no scan-read usage (Claude costs are admin only)', (select count(*) from recruiting.scan_reads) = 0);
+savepoint sp3;
+do $$ begin
+  insert into recruiting.scan_reads (files, bytes_in) values (1, 1);
+  raise notice 'UNEXPECTED: hr inserted scan-read usage';
+exception when insufficient_privilege then
+  raise notice 'expected: %', sqlerrm;
+end $$;
+rollback to sp3;
+select pg_temp.as_user('33333333-3333-3333-3333-333333333333');
+select pg_temp.check('manager: sees no scan-read usage', (select count(*) from recruiting.scan_reads) = 0);
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+select pg_temp.check('no profile: sees no scan-read usage', (select count(*) from recruiting.scan_reads) = 0);
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111', 'aal1');
+select pg_temp.check('admin at aal1: sees no scan-read usage', (select count(*) from recruiting.scan_reads) = 0);
+select pg_temp.as_user(null);
+savepoint sp4;
+do $$ begin
+  perform count(*) from recruiting.scan_reads;
+  raise notice 'UNEXPECTED: anon read scan_reads';
+exception when insufficient_privilege then
+  raise notice 'expected: %', sqlerrm;
+end $$;
+rollback to sp4;
+reset role;
+select pg_temp.check('scan_reads: holds no column for a name, a value read or a file name',
+  (select array_agg(column_name::text order by column_name) from information_schema.columns where table_schema = 'recruiting' and table_name = 'scan_reads')
+  = array['bytes_in', 'cost_usd', 'created_at', 'error', 'fields_filled', 'fields_unsure', 'files', 'id', 'input_tokens', 'model', 'output_tokens', 'requested_by', 'sensitive_seen']);
+rollback;
+
 -- ----- Position suggestions: the other positions a summary lists ----------------------------
 begin;
 -- As postgres (what the function's service role does): the Lake Oswego applicant's summary lists
@@ -1599,9 +1651,9 @@ select pg_temp.check('advertiser: reads applications only through the curated vi
 select pg_temp.check('advertiser: no status, notes, contacts, offers, referrals or history',
   (select count(*) from recruiting.application_status) + (select count(*) from recruiting.contacts) + (select count(*) from recruiting.offers)
   + (select count(*) from recruiting.referrals) + (select count(*) from recruiting.status_history) = 0);
-select pg_temp.check('advertiser: no summaries, translation usage or suggestions',
+select pg_temp.check('advertiser: no summaries, translation usage, scan-read usage or suggestions',
   (select count(*) from recruiting.applicant_summaries) + (select count(*) from recruiting.message_translations)
-  + (select count(*) from recruiting.position_suggestions) = 0);
+  + (select count(*) from recruiting.scan_reads) + (select count(*) from recruiting.position_suggestions) = 0);
 select pg_temp.check('advertiser: reads positions and postings', (select count(*) from recruiting.positions) = 27 and (select count(*) from recruiting.postings) = 1);
 insert into recruiting.postings (position_id, channel, url) select id, 'google_ads', 'https://example.com/ad' from recruiting.positions order by title limit 1;
 select pg_temp.check('advertiser: can add a posting', (select count(*) from recruiting.postings) = 2);

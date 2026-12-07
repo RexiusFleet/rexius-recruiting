@@ -26,7 +26,9 @@ published to GitHub Pages at https://rexiusfleet.github.io/rexius-recruiting/ (s
 | `scripts/careers-sync/` | Tests for the sync rules (`npm run careers:test`), a read-only dry run against the live site (`npm run careers:dry-run`) and a stand-in careers site for the local stack (`npm run careers:stub`) | careers sync |
 | `supabase/functions/.env.example` | Names of the webhook's local variables; copy to the gitignored `supabase/functions/.env` for `functions serve` | 5 |
 | `supabase/functions/recruiting-applicant-summary/` | Edge Function for applicant summaries and the reply translator (Phase 9b, step 16) | 9b |
-| `scripts/summary-test/stub-anthropic.mjs` | Stand-in for the Claude API so summaries can be tested on the local stack with no key, no cost and no data leaving the machine (`npm run summary:stub`) | 9b |
+| `scripts/summary-test/stub-anthropic.mjs` | Stand-in for the Claude API so summaries and scan reads can be tested on the local stack with no key, no cost and no data leaving the machine (`npm run summary:stub`) | 9b |
+| `supabase/functions/recruiting-scan-read/` | Edge Function behind "Read the scan" in the Add application form: Claude reads a paper application's scan and the answer fills the form (step 17, "What reading the scan created") | scan read |
+| `supabase/functions/_shared/scan-read.mjs`, `scripts/scan-read/` | What a scan read may send and return (file checks, the prompt, the checks on Claude's answer) and its tests (`npm run scan-read:test`) | scan read |
 | `scripts/webhook-test/stub-jotform.mjs` | Stand-in for api.jotform.com (one made-up submission and resume) so the webhook can be tested on the local stack with no key and no real data (`npm run webhook:stub`) | 5 |
 | `scripts/backfill/` | One-time import of existing Jotform submissions and their files (`npm run backfill`, `npm run backfill:test`); its own README explains options and rules | 4 |
 | `scripts/db-migrate.mjs` | The migration runner behind `npm run db:migrate`, `npm run db:status` and `npm run db:print` | 2 |
@@ -2624,6 +2626,82 @@ them changed the colour of every stage after it. Each stage now stores which col
 `scripts/test-policies.sql` has four checks: the seeded keys, the default, a swap of two
 stages' `sort_order` leaving their keys alone, and the constraint.
 
+## What reading the scan created
+
+Migration `20261207000100_scan_reads.sql`, the Edge Function `recruiting-scan-read`, the shared
+rules in `supabase/functions/_shared/scan-read.mjs` and `web/` (2026-12-07, branch
+`claude/scan-read`). Order: apply the migration with `npm run db:migrate`, deploy the function
+(step 17), then merge the `web/` change. No new secret: the function reads the same
+`ANTHROPIC_API_KEY_RECRUITING` as the summaries.
+
+Paper applications are typed in by admin or HR with the scan attached ("What the manual-entry
+change created"). The Add application form now starts with the scan, and under it:
+
+1. a tick box, "I blacked out any Social Security number, driver licence number and date of
+   birth on this scan", which the button waits for and which clears when another file is chosen;
+2. **Read the scan**. The browser sends the chosen scan to the function (a photo is first
+   redrawn at most 2,000 pixels on its long side; the stored scan is still the original file),
+   Claude reads it, and within about a minute the boxes fill in: name, email, phone, city and
+   state, location, position, how they heard, referred by, start date, language, and the notes.
+
+Staff then check every box against the paper and press Save, exactly as before. A read saves
+nothing; what is stored is what staff saved.
+
+- **Marks.** A box a read filled says "From the scan. Check it." until someone changes it. A box
+  Claude was unsure of says why ("Check this: the fourth digit could be 1 or 7"), and one it
+  could not read at all says "Could not be read". A box the person already typed in is left
+  alone and named in the status line. When the form does not say which location, the Location
+  box says so.
+- **Position.** Claude copies the position as written. The function matches it at the location
+  read with `recruiting.match_position` (the import's rule: dropdown label, title, alias); the
+  form picks that position when it is open, and otherwise puts the text in "Position as
+  written", where the insert trigger links it as for any typed entry.
+- **A number still showing.** Claude is asked which of these it can still read anywhere on the
+  pages: a Social Security number, a driver licence number, a date of birth, a bank account
+  number. It reports the kind, never the number. The form then shows a warning and refuses to
+  save with that scan until another file is chosen or the person presses "It does not; keep this
+  scan". Nothing checked this before.
+- **What never comes back.** The answer has no field for a Social Security or licence number, a
+  date of birth, a street address or postal code, a signature, pay, or the answers about age,
+  work authorisation, convictions, health and drug policy, and the prompt forbids copying them
+  or supervisors' and references' names into the notes. The function then removes from the
+  notes anything shaped like a Social Security number, a date of birth or a phone number and
+  any five or more digits in a row, and drops a "phone" of nine digits. Options outside the
+  form's lists are dropped and the start date must be a real date within a year back and two
+  years on. `npm run scan-read:test` (21 tests) covers these rules; one test reads
+  `web/index.html` so the location and source lists cannot drift from the form.
+- **What Claude sees.** This is the one place Claude receives an applicant's name and contact
+  details, decided 2026-12-07, and it sees whatever else is visible on the pages; that is what
+  the tick box is for. The resume is never sent. Position titles (open and closed) go along to
+  help with handwriting. Anthropic's terms are the ones in "Security": deleted within 30 days,
+  not used for training.
+- **Limits.** PDFs and JPEG, PNG or WebP images; at most 10 files and 20 MB together in one
+  read (the function refuses more with a plain message, and the application can still be typed
+  in and the scan attached, up to 25 MB a file as before). One try of at most 100 seconds and
+  one quick retry, 125 seconds in all, because the gateway gives up at 150.
+- **Who and what is logged.** Admin and HR only (the function checks
+  `recruiting.current_role()`, so a two-factor session is required). `recruiting.scan_reads`
+  holds one row per read: who, when, how many files and bytes, how many boxes were filled and
+  how many were unsure, whether a number was still showing, the model, tokens and cost, and the
+  error if it failed. No name, no value read, no file name. Admins read it and see what a read
+  cost in the form; nobody else does. Function logs carry the same counts and nothing read.
+- `SCAN_READ_MODEL` (default `claude-opus-5-5`) and `SCAN_READ_EFFORT` (`low`, `medium`
+  (default) or `high`) are optional Edge Function secrets.
+
+`scripts/test-policies.sql`: ten new checks (who reads `scan_reads`, nobody writes it from the
+browser, and that it has no column that could hold a name or a value).
+
+Checked on the local stack on 2026-12-07 with the stand-in Claude API (`npm run summary:stub`,
+which answers a scan read with "Stub Applicant"): a PDF and a 3000 x 4000 photo were sent as one
+document and one 1500 x 2000 JPEG; the boxes filled and were marked; a name typed first was
+left alone; a corrected phone lost its mark and survived a second read; the planted numbers in
+the stub's notes came back as "[number removed]"; `STUB_READ=sensitive` showed the warning and
+blocked Save until it was dismissed; `unreadable` and `partial` showed their messages;
+`STUB_MODE=ratelimit`, `refusal` and `badjson` came back as plain errors with a usage row each; a
+19 MB PDF was read and a 21 MB one refused; a manager got 403 and HR got no cost; saving stored
+the original files under `manual/<id>/`. **Not checked: real handwriting.** That needs the first
+hosted read of a real form (step 17).
+
 ## Manual steps in Supabase (do these in order)
 
 You need: a terminal with Node 22 or newer (the Supabase CLI runs through `npx`; the
@@ -3182,6 +3260,34 @@ row and shown in the drawer, and with `STUB_DUMP=<folder>` to read the exact req
 function sends. Checked this way on 2026-11-03, including as `manager@local.test` (English
 translation shown, no summary, no translator).
 
+### 17. Turn on reading the scan
+
+No new secret: the function reads `ANTHROPIC_API_KEY_RECRUITING`. Nothing runs until someone
+presses Read the scan in the Add application form.
+
+1. **Apply the migration and deploy the function** (Developer is enough), before the `web/`
+   change is merged:
+
+   ```sh
+   npm run db:migrate
+   ```
+
+   ```sh
+   npx supabase functions deploy recruiting-scan-read --no-verify-jwt --project-ref hibjqcgitqtgmkurghlw
+   ```
+
+2. **Try it on a made-up form first.** Fill in a blank paper application by hand with invented
+   details, scan or photograph it, and in Applications -> Add application choose the scan, tick
+   the box and press **Read the scan**. Compare every box with the paper: this is the test of
+   how well handwriting is read, which nothing local can show. Then delete the test application
+   if you saved it.
+3. Optional: `SCAN_READ_MODEL` and `SCAN_READ_EFFORT` as Edge Function secrets. `high` reads
+   more carefully and takes longer; try it if phone numbers or emails come back wrong.
+
+**Test it locally** (no key, no cost): as for step 16, with `SCAN_READ_API_BASE` uncommented in
+`supabase/functions/.env`. Any PDF or image comes back as "Stub Applicant". Start the stub with
+`STUB_READ=sensitive`, `unreadable` or `partial` for the other answers.
+
 ## Two repos, one project
 
 The inventory app is its own project in its own repository and environment; the only thing it
@@ -3305,7 +3411,11 @@ from the local stack is ever synced to the hosted project except by an explicit 
   Rexius' Claude Console organization (`recruiting` workspace). Anthropic's published terms for
   commercial API use: inputs and outputs deleted within 30 days unless flagged under the usage
   policy or kept by law, and not used for model training. The market and national checks send
-  only position details, never applicant data.
+  only position details, never applicant data. **Reading a paper application's scan** (since
+  2026-12-07) is the one exception to "never the name": the scan staff chose goes to Claude as
+  it is, so Claude sees the name, contact details and anything else not blacked out on the
+  pages ("What reading the scan created"). Nothing from a read is kept by the tracker until
+  staff save the application.
 - **Library documents**: job descriptions, interview guides and templates are Rexius documents,
   not applicant data. They live in the same private bucket under `documents/` and are reachable
   only by the roles their `min_role` allows. Do not upload anything containing an individual's

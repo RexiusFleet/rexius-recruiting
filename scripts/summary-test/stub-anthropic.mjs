@@ -16,7 +16,12 @@
 //     request carries <other_positions>, entries for the first two positions that are not the
 //     one applied for plus three the function must drop: the position applied for, a key that
 //     was never sent ("P999") and one with no stated fact;
-//   * a translate request (the schema has "translation"): the message marked "(stub)".
+//   * a translate request (the schema has "translation"): the message marked "(stub)";
+//   * a scan read (the schema has "sensitive_visible"; Edge Function recruiting-scan-read, pointed
+//     here with SCAN_READ_API_BASE): an invented applicant, "Stub Applicant", with one field marked
+//     unsure, and in the notes a few numbers the function must remove. STUB_READ changes it:
+//     sensitive (also reports a Social Security number as visible), unreadable (not an
+//     application), partial (only a name and a phone number that is not ten digits).
 // STUB_MODE: ok (default), refusal (stop_reason refusal), badjson (text that is not JSON),
 // slow (answers after 20 seconds), auth (401, as for a wrong key), ratelimit (429, as when the
 // workspace's spend cap is reached).
@@ -30,6 +35,7 @@ import { join } from "node:path";
 const port = Number(process.env.PORT || 8788);
 const mode = process.env.STUB_MODE || "ok";
 const dump = process.env.STUB_DUMP || "";
+const readMode = process.env.STUB_READ || "ok";
 if (dump) mkdirSync(dump, { recursive: true });
 let n = 0;
 
@@ -80,6 +86,24 @@ function summaryResult(prompt, system) {
   };
 }
 
+// What a scan read returns. The files themselves are never looked at.
+function readResult(body) {
+  const blank = { readable: true, problem: "", name: "", email: "", phone: "", city: "", state: "", location: "", position: "", source: "", source_detail: "", referred_by: "", available_start: "", language: "en", notes: "", unsure: [], sensitive_visible: [] };
+  if (readMode === "unreadable") return { ...blank, readable: false, problem: "(stub) The pages are not a job application." };
+  if (readMode === "partial") return { ...blank, name: "Stub Applicant", phone: "555-0142", unsure: [{ field: "email", reason: "(stub) the address is smudged" }] };
+  const titles = (/Eugene\/Springfield: ([^\n]*)/.exec(userText(body)) || [])[1] || "";
+  const soon = new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10);
+  return {
+    ...blank,
+    name: "Stub Applicant", email: "stub.applicant@example.com", phone: "(541) 555-0142", city: "Springfield", state: "OR",
+    location: "Eugene/Springfield", position: titles.split("; ")[0] || "Yard Associate", source: "Other", source_detail: "(stub) A sign on the truck",
+    referred_by: "", available_start: soon, language: "es",
+    notes: "(stub) Jardines del Valle, ayudante, 03/2019 - 11/2023\nClass B CDL\nThe function must remove these: 123-45-6789, licence 7654321, (541) 555-0199",
+    unsure: [{ field: "phone", reason: "(stub) the last digit could be 2 or 7" }],
+    sensitive_visible: readMode === "sensitive" ? ["ssn"] : [],
+  };
+}
+
 function reply(res, status, obj) {
   res.writeHead(status, { "content-type": "application/json", "request-id": `req_stub_${n}` });
   res.end(JSON.stringify(obj));
@@ -99,11 +123,14 @@ createServer((req, res) => {
     const props = body.output_config?.format?.schema?.properties || {};
     const prompt = userText(body);
     const isTranslate = "translation" in props;
+    const isRead = "sensitive_visible" in props;
     let content, stop_reason = "end_turn", stop_details = null;
     if (mode === "refusal") {
       content = []; stop_reason = "refusal"; stop_details = { type: "refusal", category: "cyber", explanation: null };
     } else if (mode === "badjson") {
       content = [{ type: "text", text: "Here is the summary you asked for." }];
+    } else if (isRead) {
+      content = [{ type: "text", text: JSON.stringify(readResult(body)) }];
     } else if (isTranslate) {
       const msg = (/<message>\n?([\s\S]*?)\n?<\/message>/.exec(prompt) || [])[1] || "";
       const into = /into Spanish/.test(prompt) ? "ES" : "EN";
@@ -114,9 +141,10 @@ createServer((req, res) => {
     const message = {
       id: `msg_stub_${n}`, type: "message", role: "assistant", model: body.model || "claude-opus-5-5",
       content, stop_reason, stop_sequence: null, stop_details,
-      usage: { input_tokens: Math.ceil(prompt.length / 4) + 1800, output_tokens: isTranslate ? 120 : 900, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 },
+      usage: { input_tokens: Math.ceil(prompt.length / 4) + (isRead ? 9000 : 1800), output_tokens: isTranslate ? 120 : isRead ? 1100 : 900, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 },
     };
-    console.log(`${new Date().toISOString()} ${isTranslate ? "translate" : "summary"} request #${n} (${mode}), ${prompt.length} prompt chars`);
+    const fileBlocks = isRead ? (body.messages?.[0]?.content || []).filter((b) => b.type === "document" || b.type === "image").length : 0;
+    console.log(`${new Date().toISOString()} ${isRead ? `scan read (${fileBlocks} file(s), ${readMode})` : isTranslate ? "translate" : "summary"} request #${n} (${mode}), ${prompt.length} prompt chars`);
     setTimeout(() => reply(res, 200, message), mode === "slow" ? 20000 : 1500);
   });
 }).listen(port, () => console.log(`stub Anthropic API on :${port} (mode ${mode})`));

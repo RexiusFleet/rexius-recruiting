@@ -1,7 +1,7 @@
 # Runs the project's tests on every pull request and on main (added after the 2026-11-26 review;
 # until then nothing ran them, and a push to main publishes the site).
 #
-#   unit      the Node tests (import cleanup, careers sync rules, market link rules, Jotform check rules) and the
+#   unit      the Node tests (import cleanup, careers sync rules, market link rules, Jotform check rules, scan read rules) and the
 #             hash check for web/index.html (npm run csp:check). Seconds.
 #   policies  starts the local Supabase stack, applies every migration and the seed, and runs
 #             scripts/test-policies.sql: one FAIL or UNEXPECTED line fails the job. A few minutes.
@@ -36,6 +36,7 @@ jobs:
       - run: npm run careers:test
       - run: npm run market:test
       - run: npm run jotform-check:test
+      - run: npm run scan-read:test
       - run: npm run csp:check
 
   policies:
