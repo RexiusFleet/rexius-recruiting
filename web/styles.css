@@ -511,7 +511,7 @@ table.mini tr.market-different td { color: var(--faint); }
   .chips { flex-wrap: nowrap; overflow-x: auto; margin: 0 -16px; padding: 0 16px 2px; scrollbar-width: none; }
   .chips::-webkit-scrollbar { display: none; }
   .chip { flex: none; }
-  #table thead, #posTable thead, #usersTable thead, #docTable thead, #secTable thead, .report-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  #table thead, #posTable thead, #usersTable thead, #docTable thead, #secTable thead, #unmatchedTable thead, .report-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   #table, #rows { display: block; }
   #rows tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "name st" "pos pos" "date att"; gap: 4px 12px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
   #rows td { display: block; padding: 0; border: 0; max-width: none; }
@@ -550,6 +550,18 @@ table.mini tr.market-different td { color: var(--faint); }
   #usersRows td:nth-child(5)::before { content: "Two-factor sign-in"; }
   #usersRows td select { width: 100%; }
   #usersRows td .hint { display: block; white-space: normal; margin-top: 2px; }
+
+  /* Applications with no matched position: a card per text, with the link controls underneath. */
+  #unmatchedTable, #unmatchedRows { display: block; }
+  #unmatchedRows tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "name num" "loc loc" "link link"; gap: 3px 12px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+  #unmatchedRows td { padding: 0; border: 0; min-width: 0; max-width: none; }
+  #unmatchedRows td.name { grid-area: name; font-size: var(--fs-md); font-weight: 600; white-space: normal; overflow-wrap: anywhere; }
+  #unmatchedRows td:nth-child(2) { grid-area: loc; color: var(--mute); font-size: var(--fs-sm); }
+  #unmatchedRows td.num { grid-area: num; font-size: var(--fs-sm); white-space: nowrap; }
+  #unmatchedRows td.num::before { content: "Applications "; color: var(--mute); }
+  #unmatchedRows td.staff-only { grid-area: link; padding-top: 6px; }
+  #unmatchedRows td.staff-only:empty { display: none; }
+  #unmatchedRows .row select { flex: 1 1 100%; max-width: none; }
 
   /* Documents: a card per document. Title, kind and position, the file, then date and version. */
   #docTable, #docRows { display: block; }
