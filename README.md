@@ -231,7 +231,8 @@ changes on the hosted project: the policy is on `storage.objects`, the bucket al
 `web/`: an **Add application** button for admin and hr opens a form with name (required), email,
 phone, city and state, location (the three locations plus CAS), position (the open positions for
 that location, or typed), source (the English form's options), referred by, available start,
-language, notes and skills (stored in `answers.manual_notes`; managers see it), received date
+language, notes and skills (stored in `answers.manual_notes`; managers see it; since 2026-12-07
+the paper form's own answers have boxes of their own, "What paper-form fields created"), received date
 (defaults to today, becomes `submitted_at`), one or more scans (PDF or image) and an optional
 resume. Files go to `manual/<application id>/<file>` with `application_files` rows of kind `scan`
 or `resume`; `has_resume` is set when a resume was attached. Email and phone are normalised the
@@ -2688,7 +2689,7 @@ nothing; what is stored is what staff saved.
   notes anything shaped like a Social Security number, a date of birth or a phone number and
   any five or more digits in a row, and drops a "phone" of nine digits. Options outside the
   form's lists are dropped and the start date must be a real date within a year back and two
-  years on. `npm run scan-read:test` (22 tests) covers these rules; one test reads
+  years on. `npm run scan-read:test` (27 tests) covers these rules; one test reads
   `web/index.html` so the location and source lists cannot drift from the form.
 - **What Claude sees.** This is the one place Claude receives an applicant's name and contact
   details, decided 2026-12-07, and it sees whatever else is visible on the pages; that is what
@@ -2721,6 +2722,84 @@ blocked Save until it was dismissed; `unreadable` and `partial` showed their mes
 19 MB PDF was read and a 21 MB one refused; a manager got 403 and HR got no cost; saving stored
 the original files under `manual/<id>/`. **Not checked: real handwriting.** That needs the first
 hosted read of a real form (step 17).
+
+
+## What paper-form fields created
+
+Migration `20261208000100_manual_answer_fields.sql`, the Edge Functions `recruiting-scan-read`
+and `recruiting-applicant-summary`, the shared list `supabase/functions/_shared/manual-answers.mjs`
+and `web/` (2026-12-07, branch `claude/paper-form-fields`). Order: apply the migration with
+`npm run db:migrate`, deploy both functions, then merge the `web/` change.
+
+The first real scan read (2026-12-07) put most of the form into "Notes from the paper form":
+worked here before, preferred contact, forklift, education, each employer. The paper form asks
+the same questions as the online one, so those answers now have boxes of their own and show
+where an online application shows them.
+
+- **What is stored.** A paper application's `answers` now hold, besides `manual_notes`: 
+  `worked_before`, `worked_before_details`, `applied_before`, `applied_before_details`,
+  `contact_method`, `forklift`, `herbicide_licence`, `certifications`, `licence_class`,
+  `education`, `student`, `relevant_skills`, `other_qualifications`, and for up to three
+  employers `employer_<n>_name`, `_location`, `_title`, `_start`, `_end`, `_reason` and
+  `_responsibilities`. These are the key names a Jotform form's `field_map` uses, and a paper
+  application's field map points each key at itself (`MANUAL_FIELD_MAP` in the shared module,
+  `recruiting.manual_field_map()` in the database, `MANUAL_FIELD_MAP` in `web/app.js`).
+  Nothing new is kept: every one is an answer the import already keeps from the online forms.
+  No contact detail is among them (the alternate phone is not stored for a paper application),
+  so the six-month purge needs no change. No column or table changed.
+- **The Add application form** has a section "The rest of the form" with a box for each: lists
+  for the yes or no questions, contact method, education and the student boxes (the same
+  options as the online form), text for the rest, and three folded employer blocks. Staff
+  typing a form in by hand fill what the paper says and leave the rest. The licence box takes
+  the class or type: the form refuses to save while it holds five digits in a row, the import's
+  rule for the same box. "Anything else on the form" is the old notes box, for whatever has no
+  box of its own.
+- **Read the scan** fills those boxes too. Claude's answer has one field for each, the lists
+  held to their options; every written answer gets the same number scrub as the notes; a
+  number in the licence class box empties the box, marks it, and is reported as a licence
+  number still showing, which blocks Save until the scan is replaced or dismissed. An
+  employer block that gets a value, or a mark, opens itself.
+- **Where they show.** The drawer's Contact and Application sections, Employment history and
+  the application PDF read a paper application through its field map, so "Education",
+  "Worked here before", "Forklift", "Driver licence class", "Skills" and the jobs appear as for
+  an online application, and "Full application" lists every answer under the form's question.
+  "Notes from the paper form" still shows `manual_notes`.
+- **Managers and advertisers** read `applications_for_managers`, which now fills `education`,
+  `relevant_skills`, `worked_at_rexius_before`, `applied_before`, `licence_class` and
+  `employment_history` for a paper application (they were always empty before) and still
+  shows `manual_notes`. The view's columns are unchanged. Forklift, herbicide licence, the
+  student boxes, contact preference and certifications are staff-only for a paper application
+  now, as they always were for an online one; before, a manager read them inside the notes.
+- **Applicant summaries** read a paper application's answers through the same allowlist as an
+  online one, so Claude gets "Highest education: GED" as a stated fact, not a line in a note.
+  Contact preference is still never sent.
+- **Earlier paper applications** keep their notes as they are; nothing converts them.
+- **Keeping the lists in step.** `npm run scan-read:test` compares the shared module with the
+  form's lists in `web/index.html`, the boxes and limits in `web/app.js`, and
+  `recruiting.manual_field_map()` in the migration. A question added to the paper form gets a
+  key in the module, a box in the form, a line in `FORM_GUIDE`, and, if managers should see
+  it, a column in the view.
+
+`scripts/test-policies.sql`: five new checks (the view reads a paper application's answers and
+employers, a Jotform row still reads through its own form, and no staff-only answer has a
+column in the view).
+
+Checked on the local stack on 2026-12-07 with the stand-in Claude API (`npm run summary:stub`,
+whose scan read now answers with the paper form's own fields): one read filled 31 boxes and
+marked two as unsure, one of them inside the second employer block, which opened itself while
+the empty third stayed folded; a name and an education typed first were left alone; a number
+typed into the licence box stopped Save with a plain message; `STUB_READ=licence` (a number in
+the licence class box) came back with the box empty and marked, the licence-number warning
+shown and Save blocked; the saved application showed Prefers, Education, Worked here before,
+Applied before with its detail, Forklift, Herbicide licence, Driver licence class, Skills,
+Licences and certifications and two jobs in the drawer, 22 answers under "Full application",
+and the rest under "Notes from the paper form"; a summary of it sent Claude the same labelled
+facts as for an online application, with no name, email, phone or contact preference. All 454
+policy checks pass. **Not checked: the real Claude API with the longer answer shape, and real
+handwriting in the new boxes.** The answer has 51 fields now (17 before), all required, which
+is inside the documented limits for structured answers, but only a read on the hosted project
+shows that it is accepted and how well the employer blocks are read. The manager's drawer for
+a paper application was checked through the view in the policy checks, not in the browser.
 
 ## Manual steps in Supabase (do these in order)
 

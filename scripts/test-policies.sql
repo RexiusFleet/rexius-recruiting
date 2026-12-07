@@ -332,7 +332,14 @@ begin;
 select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
 insert into recruiting.applications (origin, submitted_at, name, email, email_norm, phone, phone_norm, location, position_text, source, language, answers)
   values ('manual', now() - interval '1 day', 'Paper Applicant', 'Paper@Example.com', 'paper@example.com', '(541) 555-0199', '5415550199',
-          'Eugene/Springfield', 'Landscape Maintenance Crew Member', 'Walk In', 'en', '{"manual_notes": "Ten years of mowing."}');
+          'Eugene/Springfield', 'Landscape Maintenance Crew Member', 'Walk In', 'en',
+          -- The paper form's own answers, stored under the field map's key names (2026-12-07).
+          '{"manual_notes": "Ten years of mowing.", "education": "GED", "relevant_skills": "Mowers, edgers", "worked_before": "Yes", "worked_before_details": "2019, Eugene yard",
+            "applied_before": "No", "licence_class": "Class A CDL", "forklift": "Yes", "contact_method": "Phone",
+            "employer_1_name": "Valley Bark", "employer_1_location": "Springfield, OR", "employer_1_title": "Driver", "employer_1_start": "03/2019", "employer_1_end": "11/2023",
+            "employer_1_reason": "Season ended", "employer_1_responsibilities": "Deliveries",
+            "employer_2_title": "Helper with no employer named",
+            "employer_3_name": "Green Acres", "employer_3_title": "Crew lead"}');
 select pg_temp.check('manual: hr can insert a manual row with no Jotform ids',
   (select count(*) from recruiting.applications where name = 'Paper Applicant' and jotform_submission_id is null and form_id is null and jotform_url is null) = 1);
 select pg_temp.check('manual: trigger stamped entered_by with the hr user and entered_at',
@@ -369,6 +376,24 @@ select pg_temp.as_user('33333333-3333-3333-3333-333333333333');
 select pg_temp.check('manual: manager sees the manual row in the curated view with origin and notes',
   (select origin = 'manual' and manual_notes = 'Ten years of mowing.' and form_label is null and entered_by is not null
    from recruiting.applications_for_managers where name = 'Paper Applicant'));
+select pg_temp.check('manual: manager view reads the paper form''s answers like an online application''s',
+  (select education = '"GED"'::jsonb and relevant_skills = '"Mowers, edgers"'::jsonb and worked_at_rexius_before = '"Yes"'::jsonb
+          and applied_before = '"No"'::jsonb and licence_class = '"Class A CDL"'::jsonb
+   from recruiting.applications_for_managers where name = 'Paper Applicant'));
+select pg_temp.check('manual: manager view lists the employers that have a name, in order, with every part',
+  (select jsonb_array_length(employment_history) = 2
+          and employment_history -> 0 = '{"employer": "Valley Bark", "location": "Springfield, OR", "title": "Driver", "start": "03/2019", "end": "11/2023", "reason": "Season ended", "responsibilities": "Deliveries"}'::jsonb
+          and employment_history -> 1 ->> 'employer' = 'Green Acres' and employment_history -> 1 ->> 'title' = 'Crew lead'
+   from recruiting.applications_for_managers where name = 'Paper Applicant'));
+select pg_temp.check('manual: the view has no column for the staff-only answers (forklift, contact preference, earlier work)',
+  (select count(*) from information_schema.columns where table_schema = 'recruiting' and table_name = 'applications_for_managers'
+     and column_name in ('forklift', 'contact_method', 'worked_before_details', 'herbicide_licence', 'student', 'certifications', 'answers')) = 0);
+select pg_temp.check('manual: a Jotform row is still read through its own form''s field map',
+  (select count(*) from recruiting.applications_for_managers where origin = 'jotform' and education is not null) = 5
+  and (select jsonb_array_length(employment_history) from recruiting.applications_for_managers where name = 'Priya Natarajan') = 1);
+select pg_temp.check('manual: the paper application''s field map points every key at itself',
+  recruiting.manual_field_map() ->> 'education' = 'education' and recruiting.manual_field_map() -> 'employers' -> 2 ->> 'responsibilities' = 'employer_3_responsibilities'
+  and jsonb_array_length(recruiting.manual_field_map() -> 'employers') = 3);
 select pg_temp.check('manual: manager view lists the scan among the files',
   (select files -> 0 ->> 'kind' from recruiting.applications_for_managers where name = 'Paper Applicant') = 'scan');
 select pg_temp.check('manual: manager view still shows the five Jotform rows', (select count(*) from recruiting.applications_for_managers where origin = 'jotform') = 5);
