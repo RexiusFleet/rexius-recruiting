@@ -439,6 +439,8 @@
         <option>None</option><option>GED</option><option>High School Diploma</option><option>Certification(s)</option>
         <option>Associates Degree</option><option>Bachelor's Degree</option><option>Graduate Degree</option>
       </select></label>
+      <label>At least 18 years of age <select id="mOver18"><option value="">Not answered</option><option>Yes</option><option>No</option></select></label>
+      <label>Can show ID and the right to work <select id="mRightToWork"><option value="">Not answered</option><option>Yes</option><option>No</option></select></label>
       <label>Forklift experience <select id="mForklift"><option value="">Not answered</option><option>Yes</option><option>No</option></select></label>
       <label>Herbicide spray licence <select id="mHerbicide"><option value="">Not answered</option><option>Yes</option><option>No</option></select></label>
       <label>Driver licence class or type <input type="text" id="mLicence" maxlength="60" placeholder="Class A CDL. Never the number."></label>
@@ -450,8 +452,13 @@
       </select></label>
       <label class="span2">Licences and certifications <textarea id="mCerts" class="short" maxlength="600" placeholder="By class or type, never a number."></textarea></label>
       <label class="span2">Relevant skills and experience <textarea id="mSkills" maxlength="2000"></textarea></label>
+      <label class="span2">May we contact the current employer <select id="mContactEmployer">
+        <option value="">Not answered</option><option>Yes</option><option>No</option><option>Unemployed/NA</option>
+      </select></label>
       <div class="span2 emp-list" id="mEmployers"></div>
       <label class="span2">Other qualifications <textarea id="mOtherQual" class="short" maxlength="1500"></textarea></label>
+      <label>Can do the job's duties, with or without an accommodation <select id="mDuties"><option value="">Not answered</option><option>Yes</option><option>No</option></select></label>
+      <label>Agrees to the drug-free and alcohol-free workplace <select id="mDrugFree"><option value="">Not answered</option><option>Yes</option><option>No</option></select></label>
       <label class="span2">Anything else on the form <textarea id="mNotes" class="short" maxlength="4000" placeholder="Hours available, can start right away, anything written on the form that has no box above. Managers see this."></textarea></label>
       <label class="span2">Resume, if one came with it <input type="file" id="mResume" accept="application/pdf,image/*,.doc,.docx"></label>
     </div>

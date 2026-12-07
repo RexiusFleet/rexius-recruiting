@@ -104,6 +104,7 @@ function readResult(body) {
     referred_by: "", available_start: soon, language: "es",
     worked_before: "No", applied_before: "Yes", applied_before_details: "(stub) 2024, Eugene, yard",
     contact_method: "Phone", forklift: "Yes", herbicide_licence: "No", certifications: "(stub) Forklift card",
+    over_18: "Yes", right_to_work: "Yes", contact_current_employer: "Unemployed/NA", can_fulfil_duties: "Yes", drug_free_workplace: "Yes",
     licence_class: readMode === "licence" ? "Class B 7654321" : "Class B CDL", education: "High School Diploma", relevant_skills: "(stub) Cargador, riego",
     employer_1_name: "(stub) Jardines del Valle", employer_1_location: "Springfield, OR", employer_1_title: "Ayudante", employer_1_start: "03/2019", employer_1_end: "11/2023",
     employer_1_reason: "(stub) Terminó la temporada", employer_1_responsibilities: "(stub) Corte de césped y riego",

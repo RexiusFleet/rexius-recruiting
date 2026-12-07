@@ -8,7 +8,7 @@ import {
   FIELDS, FORM_GUIDE, FORM_GUIDE_VERSION, LOCATIONS, MAX_FILES, MAX_IMAGE_BYTES, MAX_TOTAL_BYTES, READ_SCHEMA, SOURCES, SYSTEM_PROMPT,
 } from "../../supabase/functions/_shared/scan-read.mjs";
 import {
-  CONTACT_METHODS, EDUCATION, EMPLOYERS, EMPLOYER_PARTS, MANUAL_ANSWER_KEYS, MANUAL_FIELD_MAP, MANUAL_LIMITS, MANUAL_OPTIONS, STUDENT, YES_NO,
+  CONTACT_EMPLOYER, CONTACT_METHODS, EDUCATION, EMPLOYERS, EMPLOYER_PARTS, MANUAL_ANSWER_KEYS, MANUAL_FIELD_MAP, MANUAL_LIMITS, MANUAL_OPTIONS, MANUAL_STAFF_KEYS, STUDENT, YES_NO,
   employerKey, manualLimit,
 } from "../../supabase/functions/_shared/manual-answers.mjs";
 
@@ -97,7 +97,8 @@ test("the form's own options match the page", async () => {
   // The lists a paper application's answers are chosen from: what the box saves (its value, or
   // its text when it has none), without the empty first choice.
   const saved = (id) => [...(new RegExp(`<select id="${id}">([\\s\\S]*?)</select>`).exec(html) || [])[1].matchAll(/<option(?: value="([^"]*)")?>([^<]*)<\/option>/g)].map((m) => m[1] ?? m[2]).filter(Boolean);
-  for (const id of ["mWorkedBefore", "mAppliedBefore", "mForklift", "mHerbicide"]) assert.deepEqual(saved(id), YES_NO, id);
+  for (const id of ["mWorkedBefore", "mAppliedBefore", "mForklift", "mHerbicide", "mOver18", "mRightToWork", "mDuties", "mDrugFree"]) assert.deepEqual(saved(id), YES_NO, id);
+  assert.deepEqual(saved("mContactEmployer"), CONTACT_EMPLOYER);
   assert.deepEqual(saved("mContact"), CONTACT_METHODS);
   assert.deepEqual(saved("mEducation"), EDUCATION);
   assert.deepEqual(saved("mStudent"), STUDENT);
@@ -122,6 +123,18 @@ test("a paper application's answers: the page, the database and the read name th
     assert.ok(tag, id);
     if (!MANUAL_OPTIONS[key]) assert.equal(Number((/maxlength="(\d+)"/.exec(tag) || [])[1]), manualLimit(key), id);
   }
+  // The yes-or-no answers only HR and admins read are stored but in no field map, here, on the
+  // page and in the database, so the manager view cannot show them; and the summary function,
+  // which reads a paper application through that map, never names one of them.
+  assert.deepEqual(JSON.parse((/var MANUAL_STAFF_KEYS = (\[[^\]]*\]);/.exec(js) || [])[1]), MANUAL_STAFF_KEYS);
+  for (const k of MANUAL_STAFF_KEYS) {
+    assert.ok(MANUAL_ANSWER_KEYS.includes(k), k);
+    assert.ok(!(k in MANUAL_FIELD_MAP), k);
+    assert.ok(MANUAL_OPTIONS[k], `${k} is a list, never free text`);
+  }
+  const summary = readFileSync(new URL("../../supabase/functions/recruiting-applicant-summary/index.ts", import.meta.url), "utf8");
+  for (const k of MANUAL_STAFF_KEYS) assert.ok(!summary.includes(k), `the summary function must not read ${k}`);
+  assert.match(js, /if \(MANUAL_STAFF_KEYS\.indexOf\(b\[0\]\) < 0\) MANUAL_FIELD_MAP\[b\[0\]\] = b\[0\];/);
   // The field map: every key points at itself, in the module and in the database function.
   for (const [k, v] of Object.entries(MANUAL_FIELD_MAP)) if (k !== "employers") assert.equal(v, k);
   assert.deepEqual(MANUAL_FIELD_MAP.employers.map((e) => Object.keys(e)), Array.from({ length: EMPLOYERS }, () => EMPLOYER_PARTS));
@@ -155,7 +168,11 @@ test("the paper form's description is in the prompt and feeds every box", () => 
   // A signing date is neither the start date nor a date of birth.
   assert.match(FORM_GUIDE, /Date beside each Signature[^\n]*never the start date[^\n]*not a date of birth/);
   // What is never copied is named where it sits on the form.
-  for (const never of [/Never the street or the zip code/, /at least 18 years of age[^\n]*never copy either answer/, /contact your current employer[^\n]*never copy the answer/, /reasonable accommodation[^\n]*never copy the answer/, /never the supervisor's name or title/, /Professional References[^\n]*copy nothing/, /Initials lines[^\n]*Copy nothing from this page/]) assert.match(FORM_GUIDE, never);
+  for (const never of [/Never the street or the zip code/, /never the supervisor's name or title/, /Professional References[^\n]*copy nothing/, /Initials lines, and Signature and Date lines: copy none of them/, /Nothing else comes from this page/]) assert.match(FORM_GUIDE, never);
+  // The five yes-or-no questions: the ticked box and nothing written beside it.
+  for (const box of [/at least 18 years of age\?": over_18/, /legal right to work in the USA\?": right_to_work\. The ticked box only/, /Unemployed\/NA: contact_current_employer/, /can_fulfil_duties, the ticked box only\. Never copy anything written beside it/, /drug_free_workplace, the ticked box only/]) assert.match(FORM_GUIDE, box);
+  assert.match(SYSTEM_PROMPT, /Only the box, exactly as ticked[^\n]*Never anything written beside one of these questions[^\n]*never work an answer out/);
+  assert.match(SYSTEM_PROMPT, /Anything about citizenship or immigration status, arrests and convictions, health, disability or an accommodation, or drug testing, other than the five ticked boxes/);
 });
 
 test("the request text carries the date and the position titles, nothing about a person", () => {
@@ -222,6 +239,21 @@ test("an answer outside its list is dropped, and a written one stops at its limi
   assert.equal(r.fields.employer_1_title.length, manualLimit("employer_1_title"));
   assert.equal(r.fields.relevant_skills.length, manualLimit("relevant_skills"));
   assert.equal(read({ student: STUDENT[2] }).fields.student, STUDENT[2]);
+});
+
+test("the five yes-or-no answers: the ticked box or nothing", () => {
+  const r = read({ ...paper, over_18: "Yes", right_to_work: "Yes", contact_current_employer: "Unemployed/NA", can_fulfil_duties: "Yes", drug_free_workplace: "No" });
+  assert.equal(r.fields.over_18, "Yes");
+  assert.equal(r.fields.right_to_work, "Yes");
+  assert.equal(r.fields.contact_current_employer, "Unemployed/NA");
+  assert.equal(r.fields.can_fulfil_duties, "Yes");
+  assert.equal(r.fields.drug_free_workplace, "No");
+  // Anything but the form's own boxes is dropped: an age, a status, an explanation.
+  const odd = read({ ...paper, over_18: "19", right_to_work: "Yes, green card", contact_current_employer: "Call after 5", can_fulfil_duties: "Yes with a lifting limit", drug_free_workplace: "yes" });
+  for (const k of MANUAL_STAFF_KEYS) assert.equal(odd.fields[k], "", k);
+  assert.ok(!/green card|lifting|after 5/.test(JSON.stringify(odd.fields)));
+  // "Unemployed/NA" belongs to one question only.
+  assert.equal(read({ over_18: "Unemployed/NA" }).fields.over_18, "");
 });
 
 test("a number in the licence box is dropped and reported, never returned", () => {

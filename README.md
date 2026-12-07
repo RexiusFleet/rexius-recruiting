@@ -2683,13 +2683,16 @@ nothing; what is stored is what staff saved.
   current form this should find nothing; the tick box and the check stay for older forms and
   for what an applicant wrote in unasked.
 - **What never comes back.** The answer has no field for a Social Security or licence number, a
-  date of birth, a street address or postal code, a signature, pay, or the answers about age,
-  work authorisation, convictions, health and drug policy, and the prompt forbids copying them
-  or supervisors' and references' names into the notes. The function then removes from the
+  date of birth, a street address or postal code, a signature or pay, and the prompt forbids
+  copying them or supervisors' and references' names into the notes. Until 2026-12-07 the
+  answers about age, work authorisation, fitness for the duties, contacting a current employer
+  and the drug policy were left out too; the form's five yes-or-no boxes now come back as the
+  ticked box only ("What paper-form fields created"), and anything else about age,
+  citizenship, convictions, health, disability or drug testing is still never copied. The function then removes from the
   notes anything shaped like a Social Security number, a date of birth or a phone number and
   any five or more digits in a row, and drops a "phone" of nine digits. Options outside the
   form's lists are dropped and the start date must be a real date within a year back and two
-  years on. `npm run scan-read:test` (27 tests) covers these rules; one test reads
+  years on. `npm run scan-read:test` (28 tests) covers these rules; one test reads
   `web/index.html` so the location and source lists cannot drift from the form.
 - **What Claude sees.** This is the one place Claude receives an applicant's name and contact
   details, decided 2026-12-07, and it sees whatever else is visible on the pages; that is what
@@ -2774,15 +2777,29 @@ where an online application shows them.
   online one, so Claude gets "Highest education: GED" as a stated fact, not a line in a note.
   Contact preference is still never sent.
 - **Earlier paper applications** keep their notes as they are; nothing converts them.
+- **The five yes-or-no answers** (added the same day, branch `claude/paper-form-yes-no`; no
+  migration, only `recruiting-scan-read` redeployed). An online application keeps the answers
+  to "Are you at least 18 years of age?", the identification and right-to-work question, "may
+  we contact your current employer" (Yes, No, Unemployed/NA), the job-duties question and the
+  drug-free workplace question in its raw answers, where HR and admins read them under "Full
+  application" and in the PDF's "Other answers". A paper application now keeps the same five
+  (`over_18`, `right_to_work`, `contact_current_employer`, `can_fulfil_duties`,
+  `drug_free_workplace`; `MANUAL_STAFF_KEYS` in the shared module) and shows them in the same
+  two places. They are lists, never free text; the read returns the ticked box only and the
+  function drops anything else, so an age, a status or an explanation written beside a box is
+  never kept. They are in no field map (`recruiting.manual_field_map()` is unchanged), so
+  `applications_for_managers` has no way to show them and the summary function, which reads a
+  paper application through that map, never sends them to Claude; tests hold both. This
+  replaced the read's earlier rule of never copying those five answers.
 - **Keeping the lists in step.** `npm run scan-read:test` compares the shared module with the
   form's lists in `web/index.html`, the boxes and limits in `web/app.js`, and
   `recruiting.manual_field_map()` in the migration. A question added to the paper form gets a
   key in the module, a box in the form, a line in `FORM_GUIDE`, and, if managers should see
   it, a column in the view.
 
-`scripts/test-policies.sql`: five new checks (the view reads a paper application's answers and
-employers, a Jotform row still reads through its own form, and no staff-only answer has a
-column in the view).
+`scripts/test-policies.sql`: six new checks (the view reads a paper application's answers and
+employers, a Jotform row still reads through its own form, no staff-only answer has a column
+in the view, and nothing in a manager's row carries the five yes-or-no answers).
 
 Checked on the local stack on 2026-12-07 with the stand-in Claude API (`npm run summary:stub`,
 whose scan read now answers with the paper form's own fields): one read filled 31 boxes and
@@ -2800,6 +2817,16 @@ handwriting in the new boxes.** The answer has 51 fields now (17 before), all re
 is inside the documented limits for structured answers, but only a read on the hosted project
 shows that it is accepted and how well the employer blocks are read. The manager's drawer for
 a paper application was checked through the view in the policy checks, not in the browser.
+
+After the deploy the same day, the first read on the hosted project was accepted with the
+51-field answer: 25 boxes filled, one marked unsure, about eight cents.
+
+The five yes-or-no answers were checked on the local stack the same way: a read filled all
+five and marked them; the saved application listed them under "Full application" (27 answers)
+and in the PDF's "Other answers", and not in the drawer's Application section; a summary of it
+sent Claude none of the five and no contact detail; 455 policy checks pass, one of them that
+nothing in a manager's row carries those answers. **Not checked: the real Claude API with the
+56-field answer, and how well ticked boxes are read from a real scan.**
 
 ## Manual steps in Supabase (do these in order)
 
