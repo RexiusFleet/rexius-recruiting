@@ -619,8 +619,8 @@
       var tdT = el("td", "name"); tdT.appendChild(document.createTextNode(p.title));
       if (p.jotform_option_label && p.jotform_option_label !== p.title) tdT.appendChild(el("small", null, "Form label: " + p.jotform_option_label));
       tr.appendChild(tdT);
-      tr.appendChild(el("td", null, p.location));
-      var tdS = el("td"); tdS.appendChild(statusPill(p.status)); tr.appendChild(tdS);
+      tr.appendChild(el("td", "ploc", p.location));
+      var tdS = el("td", "st"); tdS.appendChild(statusPill(p.status)); tr.appendChild(tdS);
       tr.appendChild(el("td", "col-dept", p.department || "—"));
       tr.appendChild(el("td", "col-mgr", p.hiring_manager || "—"));
       tr.appendChild(el("td", "col-pay", fmtPay(p) || "—"));
