@@ -166,10 +166,14 @@ typing them.
 - **What Claude gets.** The scan you chose, as it is: every page, so the applicant's **name,
   phone, email and anything else you can read on it**. This is the one place Claude sees an
   applicant's name and contact details. The resume is never sent.
-- **Black out first.** Social Security numbers, driver licence numbers and dates of birth are
-  blacked out before scanning; the form makes you tick that you did. If Claude can still read
-  one, the form tells you which kind and will not save with that scan until you choose a
-  blacked-out one (or say it is not one).
+- **Black out first.** Rexius' application forms no longer ask for a Social Security number, a
+  date of birth or a driver licence number (only which type of licence; the number is collected
+  near an offer, outside the tracker). An older paper form can still show them, an applicant
+  can write one in, and every form is signed, so before scanning black out signatures and any
+  Social Security number, driver licence number or date of birth on the pages; the form makes
+  you tick that those numbers are blacked out. If Claude can still read one, the form tells
+  you which kind and will not save with that scan until you choose a blacked-out one (or say
+  it is not one).
 - **What comes back.** Only the form's boxes: name, email, phone, city and state, location,
   position, how they heard, referred by, start date, language, and notes on work history,
   skills, licences by class, education and availability, in the language they were written in.
