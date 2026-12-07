@@ -253,10 +253,14 @@ manager being unable to insert an application, hr inserting a manual row with th
 its status and history rows, the view carrying the row, and `authenticated` writing under `manual/`
 only; 126 PASS in all with Phase 7's checks.
 
-**Before uploading a scan, black out any Social Security number, driver licence number, date of
-birth or signature on the paper copy.** The scan is stored as an image only (nothing is read out of
-it), but it is still a file anyone with a profile can open, and CLAUDE.md section 5 says those
-values are never stored anywhere in this app.
+**Before uploading a scan, black out any signature on the paper copy, and any Social Security
+number, driver licence number or date of birth it still shows.** Rexius' application forms no
+longer ask for those three (only the licence class or type; the number is collected near an
+offer, outside the tracker; CLAUDE.md section 5, recorded 2026-12-07), but an older paper form
+can still show them and applicants sometimes write one in. The scan is stored as a PDF or image
+file and nothing is read out of the stored file (staff may have Claude read it before saving:
+"What reading the scan created"), but it is still a file anyone with a profile can open, and
+CLAUDE.md section 5 says those values are never stored anywhere in this app.
 
 ## What Phase 8 created
 
@@ -2660,7 +2664,10 @@ nothing; what is stored is what staff saved.
   pages: a Social Security number, a driver licence number, a date of birth, a bank account
   number. It reports the kind, never the number. The form then shows a warning and refuses to
   save with that scan until another file is chosen or the person presses "It does not; keep this
-  scan". Nothing checked this before.
+  scan". Nothing checked this before. Rexius' forms no longer ask for a Social Security number,
+  a date of birth or a licence number (CLAUDE.md section 5, recorded 2026-12-07), so on a
+  current form this should find nothing; the tick box and the check stay for older forms and
+  for what an applicant wrote in unasked.
 - **What never comes back.** The answer has no field for a Social Security or licence number, a
   date of birth, a street address or postal code, a signature, pay, or the answers about age,
   work authorisation, convictions, health and drug policy, and the prompt forbids copying them
