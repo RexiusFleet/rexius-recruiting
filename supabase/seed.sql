@@ -236,6 +236,11 @@ insert into recruiting.message_translations
 select a.id, '22222222-2222-2222-2222-222222222222', now() - interval '20 hours', 'en-es', 142, 158, 'claude-opus-5-5', 410, 96, 0.0036
 from recruiting.applications a where a.jotform_submission_id = '6000000000000000003';
 
+-- One read of a paper application's scan (usage only; invented).
+insert into recruiting.scan_reads
+  (requested_by, created_at, files, bytes_in, fields_filled, fields_unsure, sensitive_seen, model, input_tokens, output_tokens, cost_usd)
+values ('22222222-2222-2222-2222-222222222222', now() - interval '3 hours', 1, 1843200, 9, 1, false, 'claude-opus-5-5', 9800, 1150, 0.0622);
+
 -- Benefits in the market check: what Rexius offers for the seeded position, and the benefits
 -- block on its finished run (invented).
 update recruiting.positions set benefits = array['health','dental','retirement','pto','holidays'], benefits_note = 'Health after 60 days.'

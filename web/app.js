@@ -2565,18 +2565,20 @@
   // ---------- Manual entry (staff): a paper application typed in, with its scan ----------
   // One applications row (origin = manual, no Jotform ids; the trigger stamps entered_by/entered_at
   // and creates the status row), then each file goes to manual/<application id>/<name> in the
-  // bucket with an application_files row of kind scan or resume. Nothing from the scan is read
-  // into a column; it is stored as an image only.
+  // bucket with an application_files row of kind scan or resume. The stored scan is a file only:
+  // nothing is read out of it afterwards. Before saving, staff may have Claude read the chosen
+  // scan to fill the boxes ("Reading the scan" below); what they save is what they checked.
   var OTHER_POSITION = "__other__";
   function openAddModal() {
     var f = $("addForm"); f.reset();
     $("mState").value = "OR"; $("mReceived").value = ymd(new Date()); $("mReceived").max = ymd(new Date());
     $("addError").textContent = ""; $("mEmailDup").textContent = ""; $("mPhoneDup").textContent = "";
     fillPositionOptions();
+    resetScanRead();
     $("addModal").hidden = false;
-    $("mName").focus();
+    $("mScan").focus();
   }
-  function closeAddModal() { $("addModal").hidden = true; }
+  function closeAddModal() { $("addModal").hidden = true; readRun++; readBusy = false; }
   function fillPositionOptions() {
     var loc = $("mLocation").value, sel = $("mPosition"), prev = sel.value; sel.innerHTML = "";
     var o0 = el("option", null, "Not given"); o0.value = ""; sel.appendChild(o0);
@@ -2595,8 +2597,185 @@
   }
   function dateAtNoon(s) { var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s || ""); return m ? new Date(+m[1], +m[2] - 1, +m[3], 12, 0, 0) : null; }
 
+  // ---------- Reading the scan (staff): Claude fills the boxes, staff check and save ----------
+  // The chosen scan goes to the Edge Function recruiting-scan-read (photos shrunk here first) and
+  // the answer fills the boxes the person has not typed in. Nothing is saved by a read. Boxes a
+  // read filled are marked until the person changes them; a box Claude was unsure of says why.
+  // If Claude could still see a number that should have been blacked out, saving waits until the
+  // scan is replaced or the person says it is not one.
+  var READ_FN = "recruiting-scan-read";
+  var READ_TYPES = { "application/pdf": 1, "image/jpeg": 1, "image/png": 1, "image/webp": 1 };
+  var READ_MAX_FILES = 10, READ_MAX_BYTES = 20 * 1024 * 1024, READ_IMAGE_EDGE = 2000;
+  var READ_HELP = "Claude reads the scan and fills in the boxes below. You check them against the paper and save.";
+  var SENSITIVE_WORDS = { ssn: "a Social Security number", licence_number: "a driver licence number", date_of_birth: "a date of birth", bank: "a bank account number" };
+  var readRun = 0, readBusy = false; // readRun moves on when the form opens or closes or the scan changes: a late answer is dropped
+  var touched = {};                  // boxes the person changed since the form opened; a read leaves those alone
+  var sensitiveSeen = null;          // what Claude could still read on the chosen scan, or null
+
+  function readType(f) {
+    var t = (f.type || "").toLowerCase();
+    if (t) return t;
+    var ext = (/\.([a-z0-9]+)$/i.exec(f.name || "") || [])[1]; ext = ext ? ext.toLowerCase() : "";
+    return ext === "pdf" ? "application/pdf" : ext === "jpg" || ext === "jpeg" ? "image/jpeg" : ext === "png" ? "image/png" : ext === "webp" ? "image/webp" : "";
+  }
+  function clearMark(id) {
+    var input = $(id), label = input && input.closest("label"); if (!label) return;
+    label.classList.remove("scan-ok", "scan-unsure");
+    var m = label.querySelector(".scan-mark"); if (m) m.remove();
+  }
+  function markField(id, text, unsure) {
+    var input = $(id), label = input && input.closest("label"); if (!label) return;
+    clearMark(id);
+    label.classList.add(unsure ? "scan-unsure" : "scan-ok");
+    label.appendChild(el("span", "scan-mark" + (unsure ? " unsure" : ""), text));
+  }
+  function updateReadButton() {
+    var b = $("mRead");
+    b.disabled = readBusy || !($("mScan").files || []).length || !$("mBlackedOut").checked;
+    b.textContent = readBusy ? "Reading…" : "Read the scan";
+  }
+  function showSensitive(kinds) {
+    var box = $("mReadWarn"); box.textContent = "";
+    sensitiveSeen = kinds && kinds.length ? kinds : null;
+    box.hidden = !sensitiveSeen;
+    if (!sensitiveSeen) return;
+    var words = sensitiveSeen.map(function (k) { return SENSITIVE_WORDS[k] || "a number that should be blacked out"; });
+    box.appendChild(document.createTextNode("This scan still shows " + words.join(" and ") + ". Black it out, scan the page again and choose the new file. The application cannot be saved with this scan."));
+    var b = el("button", "linkbtn", "It does not; keep this scan"); b.type = "button";
+    b.addEventListener("click", function () { showSensitive(null); $("addError").textContent = ""; });
+    box.appendChild(b);
+  }
+  function resetScanRead() {
+    readRun++; readBusy = false; touched = {};
+    document.querySelectorAll("#addForm .scan-mark").forEach(function (n) { n.remove(); });
+    document.querySelectorAll("#addForm .scan-ok, #addForm .scan-unsure").forEach(function (n) { n.classList.remove("scan-ok", "scan-unsure"); });
+    $("mReadStatus").textContent = READ_HELP;
+    showSensitive(null);
+    updateReadButton();
+  }
+  function blobBase64(blob) {
+    return new Promise(function (resolve, reject) {
+      var fr = new FileReader();
+      fr.onload = function () { var s = String(fr.result); resolve(s.slice(s.indexOf(",") + 1)); };
+      fr.onerror = function () { reject(fr.error || new Error("the file could not be opened")); };
+      fr.readAsDataURL(blob);
+    });
+  }
+  // A photo from a phone is far larger than reading needs: redraw it at most 2,000 pixels on its
+  // long side as a JPEG, the right way up. The stored scan is still the original file.
+  async function shrinkImage(file) {
+    var bmp = await createImageBitmap(file, { imageOrientation: "from-image" });
+    var scale = Math.min(1, READ_IMAGE_EDGE / Math.max(bmp.width, bmp.height));
+    var c = document.createElement("canvas");
+    c.width = Math.max(1, Math.round(bmp.width * scale)); c.height = Math.max(1, Math.round(bmp.height * scale));
+    var ctx = c.getContext("2d"); ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, c.width, c.height);
+    ctx.drawImage(bmp, 0, 0, c.width, c.height);
+    if (bmp.close) bmp.close();
+    var blob = await new Promise(function (resolve) { c.toBlob(resolve, "image/jpeg", 0.85); });
+    if (!blob) throw new Error("the image could not be prepared");
+    return blob;
+  }
+
+  async function readScan() {
+    var status = $("mReadStatus");
+    var files = Array.prototype.slice.call($("mScan").files || []);
+    if (readBusy || !files.length || !$("mBlackedOut").checked) return;
+    if (files.length > READ_MAX_FILES) { status.textContent = "At most " + READ_MAX_FILES + " files can be read at once. Scan the application as one PDF, or type it in."; return; }
+    var odd = files.filter(function (f) { return !READ_TYPES[readType(f)]; });
+    if (odd.length) { status.textContent = "Cannot read " + odd.map(function (f) { return f.name; }).join(", ") + ": only PDFs and JPEG, PNG or WebP images can be read. Type the application in instead; the file is still attached when you save."; return; }
+    var run = ++readRun; readBusy = true; updateReadButton();
+    status.textContent = "Reading the scan. This can take up to a minute.";
+    try {
+      var parts = [], total = 0;
+      for (var i = 0; i < files.length; i++) {
+        var type = readType(files[i]), blob = files[i];
+        if (type !== "application/pdf") {
+          try { blob = await shrinkImage(files[i]); type = "image/jpeg"; }
+          catch (e) { if (run === readRun) status.textContent = "Could not open " + files[i].name + " as an image. Type the application in instead."; return; }
+        }
+        total += blob.size;
+        if (total > READ_MAX_BYTES) { if (run === readRun) status.textContent = "The scan is too large to read (over 20 MB). Type the application in instead; the scan is still attached when you save."; return; }
+        parts.push({ type: type, data: await blobBase64(blob) });
+        if (run !== readRun) return;
+      }
+      var r = await sb.functions.invoke(READ_FN, { body: { files: parts } });
+      var d = r.data || null;
+      if (r.error && r.error.context && typeof r.error.context.json === "function") { try { d = await r.error.context.json(); } catch (e2) { d = null; } }
+      if (run !== readRun) return; // the form was closed or the scan changed while Claude was reading
+      if (r.error || !d) { status.textContent = "Could not read the scan: " + ((d && d.error) || errText(r.error)) + " You can still type the application in."; return; }
+      showSensitive(d.sensitive);
+      var price = seesAiCost && d.cost_usd != null ? " This read cost " + (d.cost_usd < 0.01 ? "under a cent" : "about $" + Number(d.cost_usd).toFixed(2)) + "." : "";
+      if (!d.readable) { status.textContent = "Claude could not read this as a job application: " + (d.problem || "no reason given") + " Type it in instead." + price; return; }
+      status.textContent = applyRead(d) + price;
+    } catch (e3) {
+      if (run === readRun) status.textContent = "Could not read the scan: " + errText(e3) + " You can still type the application in.";
+    } finally {
+      if (run === readRun) readBusy = false;
+      updateReadButton();
+    }
+  }
+
+  // Puts a read into the form and returns the sentence for the status line.
+  function applyRead(d) {
+    var f = d.fields || {}, why = {}, filled = 0, doubts = 0, kept = [];
+    (d.unsure || []).forEach(function (u) { why[u.field] = u.reason; });
+    function mark(id, field) {
+      if (why[field]) { doubts++; markField(id, "Check this: " + why[field], true); }
+      else markField(id, "From the scan. Check it.", false);
+    }
+    // True when the person has put something in this box themselves.
+    function theirs(id) { return !!touched[id] && !!$(id).value.trim(); }
+    function put(id, field, name) {
+      var v = f[field] || "";
+      if (!v) { if (why[field] && !theirs(id)) { doubts++; markField(id, "Could not be read: " + why[field], true); } return; }
+      if (theirs(id)) { kept.push(name); return; }
+      $(id).value = v; filled++; mark(id, field);
+    }
+    put("mName", "name", "name"); put("mEmail", "email", "email"); put("mPhone", "phone", "phone");
+    put("mCity", "city", "city"); put("mState", "state", "state");
+    put("mReferredBy", "referred_by", "referred by"); put("mStart", "available_start", "start date"); put("mNotes", "notes", "notes");
+
+    if (!touched.mLocation) {
+      if (f.location) { $("mLocation").value = f.location; fillPositionOptions(); filled++; mark("mLocation", "location"); }
+      else markField("mLocation", "Not on the scan. Choose the location.", true);
+    } else if (f.location && f.location !== $("mLocation").value) kept.push("location");
+
+    if (f.position) {
+      if ((touched.mPosition && $("mPosition").value) || theirs("mPositionOther")) kept.push("position");
+      else {
+        var sel = $("mPosition"), want = f.position.toLowerCase(), pick = "";
+        Array.prototype.forEach.call(sel.options, function (o) {
+          if (!o.value || o.value === OTHER_POSITION) return;
+          if (o.value === d.position_id || (!pick && o.textContent.trim().toLowerCase() === want)) pick = o.value;
+        });
+        sel.value = pick || OTHER_POSITION; togglePositionOther();
+        if (pick) mark("mPosition", "position");
+        else { $("mPositionOther").value = f.position; clearMark("mPosition"); mark("mPositionOther", "position"); }
+        filled++;
+      }
+    } else if (why.position && !touched.mPosition) { doubts++; markField("mPosition", "Could not be read: " + why.position, true); }
+
+    if (f.source) {
+      if (touched.mSource && $("mSource").value) kept.push("source");
+      else {
+        $("mSource").value = f.source; $("mSourceDetailWrap").hidden = f.source !== "Other"; filled++; mark("mSource", "source");
+        if (f.source === "Other" && f.source_detail && !theirs("mSourceDetail")) { $("mSourceDetail").value = f.source_detail; mark("mSourceDetail", "source_detail"); }
+      }
+    }
+    if (!touched.mLanguage && (d.language === "es" || d.language === "en")) $("mLanguage").value = d.language;
+
+    var ek = normalizeEmail($("mEmail").value), pk = normalizePhone($("mPhone").value);
+    dupHint("mEmailDup", ek ? "e:" + ek : null); dupHint("mPhoneDup", pk ? "p:" + pk : null);
+
+    if (!filled && kept.length) return "Nothing was changed: the boxes Claude could read were already typed in (" + kept.join(", ") + ").";
+    if (!filled) return "Claude found nothing on the scan to fill in. Type the application in instead.";
+    return "Filled " + filled + (filled === 1 ? " box" : " boxes") + " from the scan" + (doubts ? "; " + doubts + (doubts === 1 ? " needs" : " need") + " a closer look" : "") +
+      ". Check each one against the paper before you save." + (kept.length ? " Left as you typed: " + kept.join(", ") + "." : "");
+  }
+
   async function saveManualApplication() {
     var errBox = $("addError"); errBox.textContent = "";
+    if (sensitiveSeen) { errBox.textContent = "This scan still shows a number that must be blacked out (see the note under the scan). Choose a blacked-out scan first."; $("mScan").focus(); return; }
     var name = $("mName").value.trim();
     if (!name) { errBox.textContent = "The applicant's name is required."; $("mName").focus(); return; }
     var received = $("mReceived").value, today = ymd(new Date());
@@ -2654,6 +2833,20 @@
   $("addCancel").addEventListener("click", closeAddModal);
   $("addModal").addEventListener("click", function (e) { if (e.target === $("addModal")) closeAddModal(); });
   $("addForm").addEventListener("submit", function (e) { e.preventDefault(); saveManualApplication(); });
+  // A box the person changes is theirs: a later read leaves it alone and its mark goes.
+  ["input", "change"].forEach(function (type) {
+    $("addForm").addEventListener(type, function (e) {
+      var id = e.target && e.target.id; if (!id || id === "mScan" || id === "mBlackedOut" || id === "mResume") return;
+      touched[id] = true; clearMark(id);
+    });
+  });
+  // A different scan has not been confirmed or read: the tick and any warning start over.
+  $("mScan").addEventListener("change", function () {
+    readRun++; readBusy = false; $("mBlackedOut").checked = false; showSensitive(null); $("addError").textContent = "";
+    $("mReadStatus").textContent = READ_HELP; updateReadButton();
+  });
+  $("mBlackedOut").addEventListener("change", updateReadButton);
+  $("mRead").addEventListener("click", readScan);
   $("mLocation").addEventListener("change", fillPositionOptions);
   $("mPosition").addEventListener("change", togglePositionOther);
   $("mSource").addEventListener("change", function () { $("mSourceDetailWrap").hidden = this.value !== "Other"; });

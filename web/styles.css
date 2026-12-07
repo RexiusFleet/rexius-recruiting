@@ -481,6 +481,17 @@ table.mini tr.market-different td { color: var(--faint); }
 .form-grid input[type="file"] { padding: 6px; }
 .dup-hint { font-size: var(--fs-xs); color: var(--warn-ink); min-height: 0; }
 .dup-hint:empty { display: none; }
+/* Reading the scan: the box under the scan field, and the marks on boxes a read filled */
+.scan-read { display: grid; gap: 8px; padding: 8px 10px; border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: var(--radius); }
+.form-grid label.check { display: flex; align-items: flex-start; gap: 7px; color: var(--ink); }
+.form-grid label.check input { width: auto; margin: 2px 0 0; padding: 0; }
+.scan-read-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.scan-read-row .hint { flex: 1 1 240px; }
+.scan-read .hint.warn .linkbtn { color: inherit; margin-left: 6px; }
+.scan-mark { font-size: var(--fs-xs); color: var(--accent); }
+.scan-mark.unsure { color: var(--warn-ink); background: var(--warn-bg); padding: 2px 6px; border-radius: var(--radius-sm); justify-self: start; }
+.form-grid label.scan-ok input, .form-grid label.scan-ok select, .form-grid label.scan-ok textarea { border-color: var(--accent); box-shadow: inset 3px 0 0 var(--accent); }
+.form-grid label.scan-unsure input, .form-grid label.scan-unsure select, .form-grid label.scan-unsure textarea { border-color: var(--warn-ink); box-shadow: inset 3px 0 0 var(--warn-ink); }
 .modal-actions { display: flex; justify-content: flex-end; gap: 8px; }
 @media (max-width: 560px) { .form-grid { grid-template-columns: 1fr; } .form-grid .span2 { grid-column: auto; } }
 

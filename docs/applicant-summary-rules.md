@@ -49,7 +49,8 @@ From the application, and nothing else:
 - The applicant's **name, email, phone numbers or address**. A summary says "the applicant".
 - How they heard about the job, who referred them, and their preferred contact method.
 - Former employers' phone numbers and supervisors' names and titles.
-- Resumes, portfolios and scans. Claude reads the typed answers only.
+- Resumes, portfolios and scans. A summary reads the typed answers only. (Reading a paper
+  application's scan to fill in the form is a separate step with its own rules, below.)
 - The answers about **age** (18 or older), **identity and work authorisation**, **ability to do
   the duties** (with or without accommodation), the **drug and alcohol policy**, and permission
   to contact a current employer.
@@ -156,6 +157,34 @@ message, so the applicant's name and details do not go to Claude; the tracker fi
 afterwards. If the translation changes a placeholder, the tracker says so; check the message
 before sending it.
 
+## Reading a paper application's scan
+
+A paper application is typed into the tracker by HR with its scan attached. Since 2026-12-07 the
+Add application form can have Claude read the scan first, so HR checks the boxes instead of
+typing them.
+
+- **What Claude gets.** The scan you chose, as it is: every page, so the applicant's **name,
+  phone, email and anything else you can read on it**. This is the one place Claude sees an
+  applicant's name and contact details. The resume is never sent.
+- **Black out first.** Social Security numbers, driver licence numbers and dates of birth are
+  blacked out before scanning; the form makes you tick that you did. If Claude can still read
+  one, the form tells you which kind and will not save with that scan until you choose a
+  blacked-out one (or say it is not one).
+- **What comes back.** Only the form's boxes: name, email, phone, city and state, location,
+  position, how they heard, referred by, start date, language, and notes on work history,
+  skills, licences by class, education and availability, in the language they were written in.
+- **What never comes back,** even when it is on the paper: Social Security and licence numbers,
+  dates of birth and ages, street addresses and postal codes, signatures, pay, the answers
+  about age, right to work, convictions, health and drug testing, and the names and phone
+  numbers of supervisors and references. The tracker also removes number-shaped text from the
+  notes itself.
+- **You check, you save.** Boxes Claude filled are marked, and one it was unsure of says why.
+  Nothing is saved until you press Save, and what is saved is what you checked. Handwriting is
+  misread sometimes: compare the phone number and the email with the paper every time, because
+  the duplicate check depends on them.
+- **No opinion.** The notes are facts copied from the form. Claude is told to add no view of
+  the applicant, and nothing is scored or ranked.
+
 ## Where the data goes
 
 The request goes to Anthropic's Claude API under Rexius' own Claude Console organization, in the
@@ -171,7 +200,8 @@ The summary itself is stored in the tracker with the application and is deleted 
 
 Five to ten cents a summary (more where the positions have long descriptions, less when
 several run within five minutes of each other) and under a cent a message at 2026-11 list
-prices. Each summary
+prices. Reading a scan is expected to cost five to fifteen cents (an estimate until real forms
+have been read). Each summary
 shows its own cost; the Claude Console's Usage page shows the total for the `recruiting`
 workspace.
 

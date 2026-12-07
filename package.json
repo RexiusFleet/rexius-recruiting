@@ -19,6 +19,7 @@
     "careers:test": "node --test scripts/careers-sync/careers.test.mjs",
     "jotform-check:test": "node --test scripts/jotform-check/plan.test.mjs",
     "market:test": "node --test scripts/market-check/links.test.mjs scripts/market-check/compare.test.mjs",
+    "scan-read:test": "node --test scripts/scan-read/read.test.mjs",
     "careers:stub": "node scripts/careers-sync/stub-site.mjs",
     "careers:dry-run": "node scripts/careers-sync/dry-run.mjs",
     "purge:unmatched": "node scripts/purge-unmatched.mjs",

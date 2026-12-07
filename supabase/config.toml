@@ -412,6 +412,11 @@ verify_jwt = false
 # by the function through recruiting.current_role()), same scheme as the market check.
 [functions.recruiting-applicant-summary]
 verify_jwt = false
+# Reading a paper application's scan for the Add application form. Tracker only (the user's JWT,
+# checked by the function through recruiting.current_role()), same scheme as the summary.
+# HOSTED PROJECT TOO: deploy with `--no-verify-jwt` (README "What reading the scan created").
+[functions.recruiting-scan-read]
+verify_jwt = false
 
 [functions.recruiting-retention]
 verify_jwt = false

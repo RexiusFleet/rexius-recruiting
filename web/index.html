@@ -392,11 +392,20 @@
     <div class="modal-head">
       <div>
         <h2 id="addTitle">Add a paper application</h2>
-        <p class="meta">For applications handed in or mailed in outside Jotform. Type what the form says and attach the scan. Black out any Social Security or driver licence number on the scan before uploading; this app never stores them.</p>
+        <p class="meta">For applications handed in or mailed in outside Jotform. Black out any Social Security number, driver licence number and date of birth before scanning; this app never stores them. Attach the scan, then let Claude read it or type what the form says.</p>
       </div>
       <button class="close" id="addClose" aria-label="Close" type="button">×</button>
     </div>
     <div class="form-grid">
+      <label class="span2">Scan of the application (PDF or image, one or more) <input type="file" id="mScan" accept="application/pdf,image/*" multiple></label>
+      <div class="span2 scan-read" id="mReadBox">
+        <label class="check"><input type="checkbox" id="mBlackedOut"> I blacked out any Social Security number, driver licence number and date of birth on this scan</label>
+        <div class="scan-read-row">
+          <button class="btn" id="mRead" type="button" disabled>Read the scan</button>
+          <span class="hint" id="mReadStatus" role="status">Claude reads the scan and fills in the boxes below. You check them against the paper and save.</span>
+        </div>
+        <div class="hint warn" id="mReadWarn" role="alert" hidden></div>
+      </div>
       <label class="span2">Applicant name <input type="text" id="mName" required maxlength="200" placeholder="First and last name"></label>
       <label>Email <input type="email" id="mEmail" maxlength="200"><span class="dup-hint" id="mEmailDup"></span></label>
       <label>Phone <input type="tel" id="mPhone" maxlength="40" placeholder="(541) 555-0100"><span class="dup-hint" id="mPhoneDup"></span></label>
@@ -418,7 +427,6 @@
       <label>Language of the form <select id="mLanguage"><option value="en">English</option><option value="es">Spanish</option></select></label>
       <label>Received on <input type="date" id="mReceived" required></label>
       <label class="span2">Notes and skills from the form <textarea id="mNotes" maxlength="4000" placeholder="Experience, skills, availability, anything written on the form worth keeping. Managers see this."></textarea></label>
-      <label class="span2">Scan of the application (PDF or image, one or more) <input type="file" id="mScan" accept="application/pdf,image/*" multiple></label>
       <label class="span2">Resume, if one came with it <input type="file" id="mResume" accept="application/pdf,image/*,.doc,.docx"></label>
     </div>
     <div class="err" id="addError" role="alert"></div>
