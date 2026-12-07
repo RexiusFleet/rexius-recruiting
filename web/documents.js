@@ -77,7 +77,7 @@
       var tr = el("tr", (d.id === openId ? "selected" : "") + (d.retired_at ? " retired" : "")); tr.dataset.id = d.id;
       var tdName = el("td", "name", d.title); if (LANG_TAG[d.language]) tdName.appendChild(el("span", "tag", LANG_TAG[d.language])); if (d.retired_at) tdName.appendChild(el("span", "tag", "Retired")); tr.appendChild(tdName);
       tr.appendChild(el("td", null, KIND_LABEL[d.kind] || d.kind));
-      tr.appendChild(el("td", "col-pos", positionName(d.position_id) || "—"));
+      var pos = positionName(d.position_id); tr.appendChild(el("td", pos ? "col-pos" : "col-pos blank", pos || "—"));
       tr.appendChild(el("td", "col-role", ROLE_LABEL[d.min_role] || d.min_role));
       tr.appendChild(el("td", "num", String(d.version)));
       tr.appendChild(el("td", "col-upd date", RR.fmtDate(new Date(d.updated_at))));
