@@ -3071,10 +3071,10 @@ How it works now:
 2. The function posts the code server to server to `https://app.rexius.com/API/authAPI.php`
    (header `X-Auth-Code`, as the browser did), checks `success == 1`, parses `employee` (JSON in
    a string) and requires `EmpID` to be digits.
-3. It looks up `recruiting.profiles` by `employee_id`. No row, or no tracker role: "You don't
-   have access to Rexius Recruiter." A profile still holding an admin's temporary password is
-   refused too (it opens nothing until the password is changed); the person signs in with it
-   once below.
+3. It looks up `recruiting.profiles` by `employee_id` and reads that profile's login. Refused:
+   no row, no tracker role, a profile still holding an admin's temporary password (it opens
+   nothing until the password is changed; the person signs in with it once below), a login
+   with no email, and a login whose `app_metadata.rexius_emp_id` is set to another number.
 4. It makes a magic link for that profile's own login (`generateLink` type `magiclink`: no
    email is sent) and returns only the hashed token. The page redeems it with
    `verifyOtp({token_hash, type: "magiclink"})`, which gives a normal session, so row-level
@@ -3083,6 +3083,18 @@ How it works now:
 
 Rules (the same in the Apparel app, which builds the same function in its own repo):
 
+- **One refusal for every failure.** No profile, no role, a bad employee number, a temporary
+  password, no email, a mismatched `rexius_emp_id`, a refused or failed Rexius reply, a bad
+  code, an error in the function: all answer 403 "You don't have access to Rexius Recruiter.",
+  so nobody can probe which employee numbers exist. The function log names the reason
+  (`no_profile`, `refused`, ...), never the code, the token or the number.
+- **Browsers may call it only from the site.** CORS allows `https://rexiusfleet.github.io` and
+  `http://localhost` / `127.0.0.1` on any port; the other tracker functions still allow any
+  origin. (The local stack's gateway answers `*` whatever the function says, so this shows
+  only on the hosted project.) No new secrets.
+- **Session length.** A normal Supabase session, kept until sign-out; there is no re-check with
+  the Rexius app (Kevin's 40-minute refresh is gone). Removing someone's role or profile ends
+  their access at once through `current_role()`. Agreed with the Apparel app.
 - **Anyone not added is refused.** Nothing creates a login or a profile. An admin adds a person
   on the Users page and enters their employee number there.
 - **One login per employee across both apps.** `auth.users` is shared with the Apparel app, so
@@ -3099,8 +3111,8 @@ Rules (the same in the Apparel app, which builds the same function in its own re
   Auth" stay until Andy decides, once this flow is shown to work; nothing new uses them.
 
 Not known yet: whether `authAPI.php` answers a call from a server (no browser `Origin`). It could
-not be checked without a real code. If it refuses, the function answers "Rexius sign-in failed
-or expired" and the person can still sign in with a password.
+not be checked without a real code. If it refuses, the function answers the one refusal
+above, its log says `refused`, and the person can still sign in with a password.
 
 Tests: `npm run rexius-signin:test` (a stand-in for the Rexius API, invented codes and numbers;
 also checks that the page no longer calls the Rexius app). Checked on the local stack with the

@@ -16,6 +16,8 @@
 //     "You don't have access to Rexius Recruiter." Nothing here creates a login or a profile.
 //   - A profile still holding an admin's temporary password is refused (current_role() gives it
 //     nothing until the password is changed); the person signs in with it once on the page.
+//   - A login without an email is refused, and a login whose app_metadata.rexius_emp_id is set
+//     must carry the same employee number.
 //   - Password sign-in stays (admins keep it, as decided 2026-12-10).
 //   - Nothing from the Rexius reply is stored or logged: the token, the refresh code and the
 //     projectKey are dropped once the reply is read; the code is never logged. Only outcomes are.
@@ -24,26 +26,33 @@
 //   No session needed (it runs before one exists): deploy with --no-verify-jwt.
 // Response: JSON.
 //   200 {token_hash, type: "magiclink"}
-//   400 bad_code, 401 refused (Rexius said no or the code expired), 403 no_access,
-//   409 temp_password, 502 unreachable, 500 failed; each {error, reason}. 405 not POST.
+//   403 {error: "You don't have access to Rexius Recruiter."} for EVERY failure (no profile, no
+//       role, bad employee number, temporary password, no email, a login tagged with another
+//       employee number, Rexius refused or unreachable, bad code, an error here), so the answer
+//       never shows which employee numbers exist; the log names the reason. 405 not POST.
+// CORS: only https://rexiusfleet.github.io and http://localhost / 127.0.0.1 (any port).
+// Session: a normal Supabase session, kept until sign-out; there is no re-check with Rexius.
+//   Removing someone's role or profile ends their access at once through current_role().
 //
 // Environment:
 //   REXIUS_AUTH_ENDPOINT   optional; default https://app.rexius.com/API/authAPI.php (a local stub in tests)
 //   SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY   injected by Supabase
 
 import { createClient } from "npm:@supabase/supabase-js@2.118.0";
-import { ENDPOINT, signIn } from "../_shared/rexius-signin.mjs";
+import { corsOrigin, ENDPOINT, REFUSAL, signIn } from "../_shared/rexius-signin.mjs";
 
 const FUNCTION = "recruiting-rexius-signin";
 
-const CORS = {
-  "access-control-allow-origin": "*",
-  "access-control-allow-headers": "authorization, x-client-info, apikey, content-type",
-  "access-control-allow-methods": "POST, OPTIONS",
-};
-
-function json(status: number, body: Record<string, unknown>): Response {
-  return new Response(JSON.stringify(body), { status, headers: { ...CORS, "content-type": "application/json", "cache-control": "no-store" } });
+// Only the tracker's site (and localhost while developing) may call this from a browser.
+function cors(req: Request): Record<string, string> {
+  const h: Record<string, string> = {
+    "access-control-allow-headers": "authorization, x-client-info, apikey, content-type",
+    "access-control-allow-methods": "POST, OPTIONS",
+    vary: "origin",
+  };
+  const o = corsOrigin(req.headers.get("origin"));
+  if (o) h["access-control-allow-origin"] = o;
+  return h;
 }
 
 function env(name: string): string | undefined {
@@ -52,13 +61,16 @@ function env(name: string): string | undefined {
 }
 
 Deno.serve(async (req: Request): Promise<Response> => {
+  const CORS = cors(req);
+  const json = (status: number, body: Record<string, unknown>) =>
+    new Response(JSON.stringify(body), { status, headers: { ...CORS, "content-type": "application/json", "cache-control": "no-store" } });
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
   if (req.method !== "POST") return json(405, { error: "POST only" });
 
   const url = env("SUPABASE_URL"), serviceKey = env("SUPABASE_SERVICE_ROLE_KEY");
   if (!url || !serviceKey) {
     console.error(`[${FUNCTION}] not configured`);
-    return json(503, { error: "Sign-in through the Rexius app is not set up yet. Sign in below." });
+    return json(REFUSAL.status, REFUSAL.body);
   }
   let body: unknown = null;
   try { body = await req.json(); } catch { /* signIn refuses it */ }
@@ -73,10 +85,11 @@ Deno.serve(async (req: Request): Promise<Response> => {
         if (q.error) throw new Error(`profile lookup: ${q.error.message}`);
         return q.data;
       },
-      emailOf: async (userId: string) => {
+      loginOf: async (userId: string) => {
         const u = await admin.auth.admin.getUserById(userId);
         if (u.error) throw new Error(`login lookup: ${u.error.message}`);
-        return u.data?.user?.email ?? null;
+        const user = u.data?.user;
+        return user ? { email: user.email ?? null, app_metadata: user.app_metadata ?? {} } : null;
       },
       magicLink: async (email: string) => {
         const l = await admin.auth.admin.generateLink({ type: "magiclink", email });
@@ -88,6 +101,6 @@ Deno.serve(async (req: Request): Promise<Response> => {
     return json(r.status, r.body);
   } catch (e) {
     console.error(`[${FUNCTION}] ${e instanceof Error ? e.message : "error"}`);
-    return json(500, { error: "Could not sign you in. Try again, or sign in below.", reason: "failed" });
+    return json(REFUSAL.status, REFUSAL.body);
   }
 });

@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { employeeIdFrom, ENDPOINT, exchangeCode, isCode, MESSAGES, signIn } from "../../supabase/functions/_shared/rexius-signin.mjs";
+import { corsOrigin, employeeIdFrom, ENDPOINT, exchangeCode, isCode, NO_ACCESS, REFUSAL, signIn } from "../../supabase/functions/_shared/rexius-signin.mjs";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const CODE = "test-code-0123456789";
@@ -27,12 +27,12 @@ function rexius(status, text) {
 }
 
 /** Database and auth stand-ins: profiles by employee number, logins by user id. */
-function world({ profiles = {}, emails = {}, linkFails = false } = {}) {
+function world({ profiles = {}, emails = {}, meta = {}, linkFails = false } = {}) {
   const asked = { profiles: [], emails: [], links: [] };
   return {
     asked,
     findProfile: async (id) => { asked.profiles.push(id); return profiles[id] ?? null; },
-    emailOf: async (uid) => { asked.emails.push(uid); return emails[uid] ?? null; },
+    loginOf: async (uid) => { asked.emails.push(uid); return uid in emails || uid in meta ? { email: emails[uid] ?? null, app_metadata: meta[uid] ?? {} } : null; },
     magicLink: async (email) => { asked.links.push(email); return linkFails ? null : "hashed-" + email; },
   };
 }
@@ -87,42 +87,65 @@ test("sign-in: a known employee gets a magic-link token for their own login", as
   assert.deepEqual(w.asked, { profiles: ["90001"], emails: [HR.user_id], links: ["hr.person@example.com"] });
 });
 
+/** Every failure must look the same from outside. */
+function assertRefused(r, outcome) {
+  assert.equal(r.status, REFUSAL.status);
+  assert.deepEqual(r.body, { error: NO_ACCESS });
+  assert.equal(r.body.error, "You don't have access to Rexius Recruiter.");
+  if (outcome) assert.equal(r.outcome, outcome);
+}
+
 test("sign-in: anyone not added is refused, and nothing is created", async () => {
   const w = people();
-  const r = await signIn({ code: CODE }, { ...w, ...rexius(200, reply({ EmpID: "90099" })) });
-  assert.equal(r.status, 403);
-  assert.equal(r.body.error, "You don't have access to Rexius Recruiter.");
-  assert.equal(r.body.error, MESSAGES.no_access);
+  assertRefused(await signIn({ code: CODE }, { ...w, ...rexius(200, reply({ EmpID: "90099" })) }), "no_profile");
   assert.deepEqual(w.asked.links, []);
-  // a profile with a role the tracker does not know
   const odd = world({ profiles: { "90001": { ...HR, role: "owner" } }, emails: { [HR.user_id]: "x@example.com" } });
-  assert.equal((await signIn({ code: CODE }, { ...odd, ...rexius(200, reply({ EmpID: "90001" })) })).status, 403);
+  assertRefused(await signIn({ code: CODE }, { ...odd, ...rexius(200, reply({ EmpID: "90001" })) }), "no_role");
 });
 
-test("sign-in: a profile still on a temporary password is refused", async () => {
-  const w = world({ profiles: { "90001": { ...HR, must_change_password: true } }, emails: { [HR.user_id]: "x@example.com" } });
-  const r = await signIn({ code: CODE }, { ...w, ...rexius(200, reply({ EmpID: "90001" })) });
-  assert.equal(r.status, 409);
-  assert.equal(r.body.reason, "temp_password");
-  assert.deepEqual(w.asked.links, []);
+test("sign-in: one refusal for every failure", async () => {
+  const ok = () => rexius(200, reply({ EmpID: "90001" }));
+  assertRefused(await signIn({ code: CODE }, { ...people(), ...rexius(200, reply({ EmpID: "E-1" })) }), "refused");
+  assertRefused(await signIn({ code: CODE }, { ...people(), ...rexius(200, reply({ EmpID: "90001" }, { success: 0 })) }), "refused");
+  assertRefused(await signIn({ code: CODE }, { ...people(), ...rexius(502, "") }), "unreachable");
+  const temp = world({ profiles: { "90001": { ...HR, must_change_password: true } }, emails: { [HR.user_id]: "x@example.com" } });
+  assertRefused(await signIn({ code: CODE }, { ...temp, ...ok() }), "temp_password");
+  assert.deepEqual(temp.asked.links, []);
+  const noLogin = world({ profiles: { "90001": HR } });
+  assertRefused(await signIn({ code: CODE }, { ...noLogin, ...ok() }), "no_email");
+  const noEmail = world({ profiles: { "90001": HR }, meta: { [HR.user_id]: {} } });
+  assertRefused(await signIn({ code: CODE }, { ...noEmail, ...ok() }), "no_email");
+  assert.deepEqual(noEmail.asked.links, []);
+  const noLink = world({ profiles: { "90001": HR }, emails: { [HR.user_id]: "x@example.com" }, linkFails: true });
+  assertRefused(await signIn({ code: CODE }, { ...noLink, ...ok() }), "no_link");
+});
+
+test("sign-in: a login tagged with an employee number must carry this one", async () => {
+  const ok = () => rexius(200, reply({ EmpID: "90001" }));
+  const other = world({ profiles: { "90001": HR }, emails: { [HR.user_id]: "x@example.com" }, meta: { [HR.user_id]: { rexius_emp_id: "90002" } } });
+  assertRefused(await signIn({ code: CODE }, { ...other, ...ok() }), "emp_id_mismatch");
+  assert.deepEqual(other.asked.links, []);
+  for (const tag of ["90001", 90001]) {
+    const same = world({ profiles: { "90001": HR }, emails: { [HR.user_id]: "x@example.com" }, meta: { [HR.user_id]: { rexius_emp_id: tag } } });
+    assert.equal((await signIn({ code: CODE }, { ...same, ...ok() })).status, 200);
+  }
 });
 
 test("sign-in: a bad code never reaches Rexius", async () => {
   for (const body of [null, {}, { code: "" }, { code: "bad code" }, "just a string"]) {
     const r = rexius(200, reply({ EmpID: "90001" }));
-    const out = await signIn(body, { ...people(), ...r });
-    assert.equal(out.status, 400);
+    assertRefused(await signIn(body, { ...people(), ...r }), "bad_code");
     assert.equal(r.calls.length, 0);
   }
 });
 
-test("sign-in: Rexius refusal, outage, missing email or link", async () => {
-  assert.equal((await signIn({ code: CODE }, { ...people(), ...rexius(200, reply({ EmpID: "90001" }, { success: 0 })) })).status, 401);
-  assert.equal((await signIn({ code: CODE }, { ...people(), ...rexius(502, "") })).status, 502);
-  const noEmail = world({ profiles: { "90001": HR } });
-  assert.equal((await signIn({ code: CODE }, { ...noEmail, ...rexius(200, reply({ EmpID: "90001" })) })).status, 500);
-  const noLink = world({ profiles: { "90001": HR }, emails: { [HR.user_id]: "x@example.com" }, linkFails: true });
-  assert.equal((await signIn({ code: CODE }, { ...noLink, ...rexius(200, reply({ EmpID: "90001" })) })).status, 500);
+test("CORS: the tracker's site and localhost only", () => {
+  assert.equal(corsOrigin("https://rexiusfleet.github.io"), "https://rexiusfleet.github.io");
+  for (const o of ["http://localhost:3000", "http://127.0.0.1:3001", "http://localhost"]) assert.equal(corsOrigin(o), o);
+  for (const o of [null, undefined, "", "null", "https://example.com", "https://rexiusfleet.github.io.example.com", "http://rexiusfleet.github.io",
+    "https://evil.github.io", "http://localhost.example.com", "https://localhost:3000"]) assert.equal(corsOrigin(o), null, String(o));
+  const src = readFileSync(join(repoRoot, "supabase/functions/recruiting-rexius-signin/index.ts"), "utf8");
+  assert.doesNotMatch(src, /"access-control-allow-origin":\s*"\*"/);
 });
 
 test("sign-in: nothing from the Rexius reply, the code or the number comes back or is logged", async () => {

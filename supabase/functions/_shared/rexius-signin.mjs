@@ -17,15 +17,21 @@ export const ENDPOINT = "https://app.rexius.com/API/authAPI.php";
 export const ROLES = ["admin", "hr", "advertiser", "manager"];
 export const TIMEOUT_MS = 10000;
 
-export const MESSAGES = {
-  bad_code: "This sign-in link is not complete. Open Recruiter again from the Rexius app, or sign in below.",
-  refused: "Rexius sign-in failed or expired. Open Recruiter again from the Rexius app, or sign in below.",
-  unreachable: "The Rexius app could not be reached. Try again in a minute, or sign in below.",
-  no_access: "You don't have access to Rexius Recruiter.",
-  temp_password: "Your Recruiter login still has a temporary password from an admin. Sign in with it below once to choose your own password, then the Rexius app will work too.",
-  failed: "Could not sign you in. Try again, or sign in below.",
-};
-const STATUS = { bad_code: 400, refused: 401, unreachable: 502, no_access: 403, temp_password: 409, failed: 500 };
+// One refusal for every failure (no profile, no role, a bad employee number, a temporary password,
+// a refused or failed Rexius reply, a bad code, an error here), so the answer never tells anyone
+// which employee numbers exist (agreed with the Apparel app, 2026-12-10). The server log names
+// the reason; it never holds the code, the token or the number.
+export const NO_ACCESS = "You don't have access to Rexius Recruiter.";
+export const REFUSAL = { status: 403, body: { error: NO_ACCESS } };
+
+// Browsers may call this only from the tracker's own site, and from localhost while developing.
+// Other callers are not browsers and ignore CORS; this is a second fence, not the lock.
+export const SITE_ORIGIN = "https://rexiusfleet.github.io";
+export function corsOrigin(origin) {
+  if (typeof origin !== "string") return null;
+  if (origin === SITE_ORIGIN) return origin;
+  return /^http:\/\/(localhost|127\.0\.0\.1)(:[0-9]{1,5})?$/.test(origin) ? origin : null;
+}
 
 /** A code as the Rexius app hands it over: printable, URL-safe-ish, of a sane length. */
 export function isCode(v) {
@@ -80,13 +86,13 @@ export async function exchangeCode(code, { endpoint = ENDPOINT, fetchImpl = fetc
 /**
  * The whole sign-in, with the database and auth calls passed in so tests can stand in for them:
  *   findProfile(employeeId) -> {user_id, role, must_change_password} | null
- *   emailOf(userId)         -> the login's email | null
+ *   loginOf(userId)         -> {email, app_metadata} | null
  *   magicLink(email)        -> a hashed token for verifyOtp({token_hash, type: "magiclink"}) | null
- * Never creates a login or a profile. Returns {status, body, outcome}; `outcome` is what may be
- * logged (no code, no token, no employee number).
+ * Never creates a login or a profile. Returns {status, body, outcome}: every failure is REFUSAL;
+ * `outcome` is what may be logged (no code, no token, no employee number).
  */
 export async function signIn(body, deps) {
-  const refuse = (reason) => ({ status: STATUS[reason], body: { error: MESSAGES[reason], reason }, outcome: reason });
+  const refuse = (outcome) => ({ ...REFUSAL, outcome });
   const code = body && typeof body === "object" ? body.code : undefined;
   if (!isCode(code)) return refuse("bad_code");
 
@@ -94,12 +100,17 @@ export async function signIn(body, deps) {
   if (!ex.ok) return refuse(ex.reason);
 
   const p = await deps.findProfile(ex.employeeId);
-  if (!p || !ROLES.includes(p.role)) return refuse("no_access");
+  if (!p) return refuse("no_profile");
+  if (!ROLES.includes(p.role)) return refuse("no_role");
   if (p.must_change_password) return refuse("temp_password");
 
-  const email = await deps.emailOf(p.user_id);
-  if (!email) return refuse("failed");
-  const tokenHash = await deps.magicLink(email);
-  if (!tokenHash) return refuse("failed");
+  const login = await deps.loginOf(p.user_id);
+  if (!login || typeof login.email !== "string" || !login.email) return refuse("no_email");
+  // Optional cross-check: a login that carries its employee number must carry this one.
+  const tagged = login.app_metadata && login.app_metadata.rexius_emp_id;
+  if (tagged !== undefined && tagged !== null && String(tagged) !== ex.employeeId) return refuse("emp_id_mismatch");
+
+  const tokenHash = await deps.magicLink(login.email);
+  if (!tokenHash) return refuse("no_link");
   return { status: 200, body: { token_hash: tokenHash, type: "magiclink" }, outcome: `signed in (${p.role})` };
 }
