@@ -207,11 +207,9 @@ select pg_temp.as_user('33333333-3333-3333-3333-333333333333', 'aal1');
 select pg_temp.check('aal1 manager: role is manager, still only the curated view',
   recruiting.current_role() = 'manager' and (select count(*) from recruiting.applications) = 0
   and (select count(*) from recruiting.applications_for_managers) > 0);
--- mfa_required no longer matters either way.
 reset role;
-update recruiting.profiles set mfa_required = true where user_id = '22222222-2222-2222-2222-222222222222';
-select pg_temp.as_user('22222222-2222-2222-2222-222222222222', 'aal1');
-select pg_temp.check('aal1 hr with mfa_required still set: role is hr', recruiting.current_role() = 'hr');
+select pg_temp.check('profiles.mfa_required is dropped (20261211000200)',
+  not exists (select 1 from information_schema.columns where table_schema = 'recruiting' and table_name = 'profiles' and column_name = 'mfa_required'));
 select pg_temp.check('the own-row policy is renamed',
   exists (select 1 from pg_policies where schemaname = 'recruiting' and tablename = 'profiles' and policyname = 'profiles: users can read their own row'));
 rollback;
