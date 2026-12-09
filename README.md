@@ -2832,9 +2832,10 @@ nothing in a manager's row carries those answers. **Not checked: the real Claude
 
 ## What deleting from Jotform created
 
-Migration `20261209000100_jotform_removal.sql`, the Edge Function `recruiting-jotform-delete`,
+Migrations `20261209000100_jotform_removal.sql` and `20261209000200_jotform_removal_is_permanent.sql`
+(comments only), the Edge Function `recruiting-jotform-delete`,
 the shared module `supabase/functions/_shared/jotform-delete.mjs` with its tests
-(`npm run jotform-delete:test`, 15 tests), and a delete window in `web/`. Asked for on
+(`npm run jotform-delete:test`, 16 tests), and a delete window in `web/`. Asked for on
 2026-12-09: a way to clean up tests, duplicates and spam, from the tracker and, separately, from
 Jotform too.
 
@@ -2847,14 +2848,15 @@ Jotform too.
   to go (name, position, location, date, stage), says what goes with each one, and asks once. Up
   to 50 applications at a time. It is for spam, tests and duplicates; the window says a real
   applicant who was not picked goes to a stage instead, so the reports stay right.
-- **Also delete from Jotform.** When any of the listed applications came through Jotform the
-  window has a tick box, off every time the window opens. Ticked, the page sends those
+- **Also delete from Jotform.** When any of the listed applications came through Jotform, an
+  admin's window has a tick box, off every time the window opens. Ticked, the page sends those
   applications to `recruiting-jotform-delete` (10 per request, at most 25), which for each one:
   1. looks at the submission in Jotform (`GET /submission/{id}`). It must belong to the form the
      tracker has it under, or it is left alone;
-  2. deletes it (`DELETE /submission/{id}`). Jotform moves a deleted submission to its Trash and
-     keeps it there for up to 30 days before removing it for good, so within that time it can be
-     restored in Jotform. One already in the Trash, or no longer in Jotform, counts as gone;
+  2. deletes it (`DELETE /submission/{id}`). **This is permanent.** A delete through Jotform's
+     API does not go to Jotform's Trash and cannot be restored ("A Jotform delete is permanent",
+     below). One that someone already put in the Trash by hand, or that is no longer in Jotform,
+     counts as gone and is not deleted again;
   3. deletes the application from the tracker with the caller's own session, so row-level
      security decides and the before-delete trigger records who did it and queues the files for
      the daily purge; then stamps the deletion's row in `deleted_applications`
@@ -2864,8 +2866,12 @@ Jotform too.
   Jotform comes first. When Jotform refuses, nothing is deleted anywhere, the window stays open
   on what is left and says why, and the box can be unticked to delete from the tracker only.
   Paper applications in the same selection only leave the tracker.
-- **Who.** Admin and HR, the same people who may delete an application. The function checks the
-  role itself (two-factor session, `recruiting.current_role()`); a manager or advertiser gets 403.
+- **Who.** Deleting from the tracker: admin and HR, as before. Deleting from Jotform too:
+  **admins only** (decided 2026-12-09, the day it went live, once the delete proved permanent;
+  for its first hours HR could as well). HR do not see the box; their window says the
+  submission stays in Jotform and that only an admin can also delete it there. The function
+  checks the role itself (two-factor session, `recruiting.current_role()`) and answers 403 to
+  anyone but an admin.
 - **The one write to Jotform.** This function is the only code in the project that changes
   anything in Jotform, and all it can do is delete a submission whose application staff are
   deleting. It reads and returns ids and outcomes, never an applicant's answers, and logs only
@@ -2875,18 +2881,38 @@ Jotform too.
   tracker holds can read but not delete". The function uses the secret `JOTFORM_API_KEY_FULL`
   when it is set and `JOTFORM_API_KEY` otherwise. So either the existing key already has full
   access and nothing needs doing, or a second, full-access key is stored for this function
-  alone (step 18). Which kind the hosted key is cannot be seen from the code.
+  alone (step 18). On the hosted project it is the second: `JOTFORM_API_KEY` is read-only and
+  stays that way, and `JOTFORM_API_KEY_FULL` has held a full-access key since 2026-12-09.
+- **How Jotform refuses.** Seen on the real API on 2026-12-09: every refused call answers
+  HTTP 401 "You're not authorized to use (/...)", whether the key is made up, belongs to
+  another account, or is a real key without the permission, so Jotform's words cannot tell a
+  mistyped key from a read-only one. Where it happens can: a read-only key is let through the
+  look-up and refused on the delete ("can read but not delete"); a value Jotform does not
+  accept at all is refused on the look-up ("Jotform rejected the tracker's key"). A submission
+  id that does not exist answers 404 even to a made-up key.
 - **Retention.** A deleted application's contact details go with the row, and its files with
-  the next daily purge, as before. Deleting from Jotform as well removes the last copy after
-  Jotform's 30 days, which is the point for spam. Section 5 of `CLAUDE.md` still says Jotform
-  keeps the original of everything else.
-- **What Jotform's documentation did not confirm.** The API reference page did not show the
-  delete call when it was read on 2026-12-09. The call is the one Jotform's own Python client
-  makes (`delete_submission`: `DELETE /submission/{id}`), and the 30 days in the Trash is what
-  Jotform's help pages say about deleting in Inbox and Tables. Jotform's API lists a trashed
-  submission with status `DELETED`, which the importer has always skipped, and answers 404 for a
-  submission that does not exist (checked with a read on 2026-12-09). **Look in Jotform's Trash
-  after the first real delete** to confirm it landed there.
+  the next daily purge, as before. Deleting from Jotform as well removes the last copy at once,
+  which is the point for spam. Section 5 of `CLAUDE.md` still says Jotform keeps the original
+  of everything else.
+- **A Jotform delete is permanent.** This section, the window and `CLAUDE.md` first said the
+  submission goes to Jotform's Trash for up to 30 days. That was wrong, and was corrected the
+  same day (2026-12-09). The 30 days is what Jotform's help pages say about a delete made by
+  hand in Inbox or Tables. A delete through the API skips the Trash:
+  - after the first three real deletes the API answered 404 "not found" for each id, and
+    listing every application form, and `/user/submissions`, with status `DELETED` returned
+    nothing;
+  - Jotform support, in its forum: "Deleting a submission via API will permanently delete the
+    entry" (jotform.com/answers/2974604, 2021), and moving a submission to the Trash through
+    the API is not possible;
+  - the API reference says only "Delete a single submission."
+
+  A submission trashed by hand does show through the API with status `DELETED` while it is in
+  the Trash, which is what the importer has always skipped and what the function's
+  `already_trashed` means. So the window now says "deleted from Jotform for good: it does not
+  go to Jotform's Trash and cannot be restored", the line turns into a warning while the box is
+  ticked, and a test holds that wording. Migration `20261209000200` corrects the column
+  comments (comments only). Not known: whether Jotform support could recover a submission
+  deleted this way. Assume not.
 
 Checked on the local stack on 2026-12-09 with the stand-in for Jotform
 (`scripts/webhook-test/stub-jotform.mjs`, which now accepts a delete): four ticked applications
@@ -2899,8 +2925,13 @@ the box ticked, and two from the list with it unticked (the stand-in was not ask
 function answered 401 without a session, 403 for a manager and for a login with no profile, and
 400 for a bad request. 459 policy checks pass, four of them new: nobody stamps the log from the
 browser, the function's stamp, the three known outcomes, and never on a paper application.
-**Not checked: the real Jotform API's answer to a delete, and whether the hosted key may
-delete.**
+
+On the hosted project, 2026-12-09: with the read-only key the window said the key can read but
+not delete, and nothing was deleted. With `JOTFORM_API_KEY_FULL` added but pasted incompletely
+it said Jotform rejected the tracker's key, and again nothing was deleted. With the key pasted
+again, three applications were deleted with the box ticked: gone from the tracker, each row in
+`deleted_applications` stamped `deleted` with the time and the same person as `deleted_by`, the
+three submission ids in `purged_submissions`, and gone from Jotform for good (above).
 
 ## Manual steps in Supabase (do these in order)
 
@@ -3506,8 +3537,8 @@ Deleting from the tracker alone needs nothing new. For the "Also delete from Jot
 
 2. **Try it on a test submission.** Submit the English form once with made-up details, wait for
    it to appear in the tracker, tick it, press **Delete…**, tick **Also delete it from Jotform**
-   and delete. Then look in Jotform (Inbox or Tables, **Trash**): the submission should be
-   there, restorable for 30 days.
+   and delete. The submission is then gone from Jotform for good: it is not in Jotform's Trash
+   and cannot be restored, so try this only on a made-up submission.
 3. **Only if the window says the key can read but not delete:** the key the tracker holds has
    read access. Either
    - in Jotform, open your account's **Settings**, then **API**, and change that key's
@@ -3518,6 +3549,15 @@ Deleting from the tracker alone needs nothing new. For the "Also delete from Jot
 
    The key goes into Jotform's and Supabase's own pages only: never into chat, a file or a
    commit. No redeploy is needed after adding a secret.
+4. **If the window says Jotform rejected the tracker's key:** Jotform refused the look-up, so
+   the value in `JOTFORM_API_KEY_FULL` is not a key Jotform accepts for these forms. Its
+   permission is not the cause. Most often the paste was incomplete (the value box is masked):
+   copy the key again on Jotform's API page, all 32 letters and digits, and add the secret
+   again under the same name, which replaces it. That is what happened on 2026-12-09. To see
+   whether a new paste differs from the last without seeing either, compare the digest in
+   `npx supabase secrets list --project-ref hibjqcgitqtgmkurghlw` before and after: it is the
+   SHA-256 of the value. If a correct paste is still refused, the key was made under a Jotform
+   login that does not own the forms.
 
 **Test it locally** (no key, no real data): start the stand-in (`npm run webhook:stub`), serve
 the functions with `JOTFORM_API_BASE` pointing at it (`supabase/functions/.env.example`), and

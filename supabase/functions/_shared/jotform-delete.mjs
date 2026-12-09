@@ -5,10 +5,13 @@
 // so it stops sitting in the Jotform inbox and its tables. This module is the one place that
 // talks to Jotform for that; the Edge Function recruiting-jotform-delete decides who may ask.
 //
-// What Jotform does with a deleted submission: it goes to Jotform's Trash, where Jotform keeps
-// it for up to 30 days before removing it for good (Jotform help, "How to Delete Form Submission
-// Data" and "How to Restore Deleted Submissions in Jotform Inbox", read 2026-12-09). Jotform's
-// API lists a trashed submission with status "DELETED", which the importer already skips.
+// What Jotform does with a submission deleted through its API: it is gone for good, at once.
+// It does NOT go to Jotform's Trash; the 30 days there are for a delete made by hand in Jotform's
+// Inbox or Tables. Seen on 2026-12-09 after the first real deletes (the API answered 404 for
+// each id and listed nothing as trashed), and Jotform support says the same ("Deleting a
+// submission via API will permanently delete the entry", jotform.com/answers/2974604). A
+// submission someone trashed by hand in Jotform still shows through the API with status
+// "DELETED" while it is in the Trash; the importer already skips those.
 //
 // The call is `DELETE /submission/{id}` with the key in the APIKEY header, as in Jotform's own
 // Python client (jotform-api-python, delete_submission). A key with read access only cannot
@@ -86,8 +89,8 @@ const trashed = (a) => a.code === 200 && a.content && typeof a.content === "obje
  * @param target     { submissionId, formId }: the ids the tracker holds for the application
  * @param opts       { tries, wait, timeoutMs } for tests
  * @returns { outcome, detail }
- *   deleted          Jotform moved it to its Trash now
- *   already_trashed  it was in Jotform's Trash already
+ *   deleted          Jotform deleted it now, for good (an API delete skips the Trash)
+ *   already_trashed  someone had put it in Jotform's Trash by hand; left there, not deleted again
  *   not_found        Jotform no longer has it
  *   wrong_form       it belongs to another form than the tracker's; nothing was deleted
  *   refused          Jotform rejected the key, or the key can read but not delete
