@@ -180,8 +180,30 @@ test("the function deletes in Jotform first, then in the tracker as the caller",
   assert.ok(jot > 0 && tracker > jot && stamp > tracker, "order: Jotform, tracker, stamp");
   assert.match(src, /asUser\.schema\("recruiting"\)\.from\("applications"\)\.delete\(\)/, "the row is deleted with the caller's session, so row-level security decides");
   assert.doesNotMatch(src, /db\.from\("applications"\)\.delete/, "never with the service role");
-  assert.match(src, /role\.data !== "admin" && role\.data !== "hr"/);
+  assert.match(src, /if \(role\.data !== "admin"\) return json\(403,/, "admins only: a delete through Jotform's API is permanent");
+  assert.doesNotMatch(src, /role\.data !== "hr"|role\.data === "hr"/, "HR delete from the tracker alone");
   assert.match(src, /if \(!GONE\.includes\(removal\.outcome\)\)/, "the tracker row stays unless the submission is gone from Jotform");
   const selects = [...src.matchAll(/\.select\("([^"]*)"\)/g)].map((m) => m[1]);
   assert.deepEqual(selects, ["id, origin, jotform_submission_id, form_id", "id, jotform_form_id", "id"], "it reads ids only: no applicant detail");
+});
+
+test("the delete window says a Jotform delete is permanent, and never promises the Trash", () => {
+  // Seen on 2026-12-09: a delete through Jotform's API skips its Trash. Staff must read that
+  // before they confirm, wherever the tracker describes what the box does.
+  const page = readFileSync(join(repoRoot, "web", "index.html"), "utf8");
+  const hint = page.match(/<p class="hint" id="delJotformHint"[^>]*>([^<]*)<\/p>/);
+  assert.ok(hint, "the hint under the Jotform box");
+  assert.match(hint[1], /deleted from Jotform for good/);
+  assert.match(hint[1], /cannot be restored/);
+  assert.match(hint[1], /does not go to Jotform's Trash/);
+  for (const f of ["web/index.html", "web/app.js", "supabase/functions/_shared/jotform-delete.mjs", "supabase/functions/recruiting-jotform-delete/index.ts"]) {
+    const text = readFileSync(join(repoRoot, f), "utf8");
+    assert.doesNotMatch(text, /(goes|lands|moves|moved)[^.\n]{0,40}Trash[^.\n]{0,40}30 days|kept up to 30 days|keeps it for up to\s+(\/\/\s*)?30 days/i, f + " still promises the Trash");
+  }
+  const app = readFileSync(join(repoRoot, "web", "app.js"), "utf8");
+  assert.match(app, /\$\("delJotformHint"\)\.classList\.toggle\("warn", \$\("delJotform"\)\.checked\)/, "the hint is a warning while the box is ticked");
+  // The box is offered to admins only, and the page never asks the function for anyone else.
+  assert.match(app, /var box = jot > 0 && role === "admin";\s*\$\("delJotformBox"\)\.hidden = !box;/);
+  assert.match(app, /withJotform = role === "admin" && !\$\("delJotformBox"\)\.hidden && \$\("delJotform"\)\.checked/);
+  assert.match(page, /id="delJotformStays"[^>]*>[^<]*Only an admin can also delete it from Jotform\./);
 });

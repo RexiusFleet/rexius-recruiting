@@ -676,6 +676,7 @@ table.mini tr.market-different td { color: var(--faint); }
 #delModal label.check input { width: auto; margin-top: 3px; }
 #delModal .hint { margin: 4px 0 0; }
 #delModal .hint.warn { margin: 12px 0 0; }
+#delModal #delJotformHint.warn { margin-top: 6px; }
 #delModal .modal-actions { margin-top: 16px; }
 #usersTable td .hint { white-space: nowrap; }
 
