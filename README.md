@@ -2983,9 +2983,9 @@ the tracker** for anyone who has a profile; there is no authenticator code at an
   that holds an admin's temporary password (`must_change_password`), which opens nothing until
   the person chooses their own password. The own-row policy on `profiles` is renamed from
   "... before MFA" to "profiles: users can read their own row".
-- **`profiles.mfa_required`** is left in place, unused, for now: the page that is live until this
-  change merges still reads it at sign-in, so dropping it first would break sign-in in the gap. A
-  follow-up migration drops it once the new page is published.
+- **`profiles.mfa_required`** was left in place, unused, until the new page was live (the old
+  page read it at sign-in), then dropped by migration `20261211000200_drop_mfa_required.sql`
+  (branch `claude/drop-mfa-required`).
 - **Authenticators already set up are not deleted.** `auth.users` and `auth.mfa_factors` are
   shared with the Apparel app, so the tracker stops asking for them and leaves them alone. One
   side effect: Supabase Auth itself asks for the code before it changes the password of a login
@@ -3004,7 +3004,7 @@ the tracker** for anyone who has a profile; there is no authenticator code at an
   check the role through `current_role()` as before, so they pick the change up from the
   database without a redeploy.
 - **Tests:** `scripts/test-policies.sql` now checks that an `aal1` session (password only) and a
-  JWT with no `aal` claim have their role, that `mfa_required` no longer matters, and that a
+  JWT with no `aal` claim have their role, that `mfa_required` is gone, and that a
   temporary password still opens nothing at either level. The checks that used a password-only
   session as a stand-in for "no access" use a login with no profile instead.
 
@@ -3023,8 +3023,9 @@ npx supabase functions deploy recruiting-form-dropdowns --no-verify-jwt --projec
 npx supabase functions deploy recruiting-careers-sync --no-verify-jwt --project-ref hibjqcgitqtgmkurghlw
 ```
 
-Then merge the pull request (that publishes `web/`). Once the new page is live, the follow-up
-migration drops `profiles.mfa_required`.
+Then merge the pull request (that publishes `web/`). Once the new page is live, apply the
+follow-up migration `20261211000200` with `npm run db:migrate`; it drops `profiles.mfa_required`
+and needs no deploy.
 
 ## Manual steps in Supabase (do these in order)
 
