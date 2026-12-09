@@ -4,8 +4,7 @@
 // scripts/make-profile.sql in the SQL Editor, and an invite sent from the dashboard returned to
 // the project's Site URL, which the shared project may point at another app or at localhost.
 // This function does both steps in one call, sends the invite back to the tracker's own address,
-// and covers the rest of the job: change a role or name, remove access, re-send an invite, and
-// clear someone's authenticator apps when they lose their phone.
+// and covers the rest of the job: change a role or name, remove access and re-send an invite.
 //
 // Invite links without email (2026-11-11): `invite` with delivery "link", and `invite_link` for
 // someone already invited, make the same one-time invite but send nothing; the admin copies the
@@ -20,8 +19,13 @@
 // send nothing; the password is returned once for the admin to pass on, is never logged or
 // stored, and the person must replace it at the first sign-in (`change_password`, the one action
 // a non-admin may call, and only for themselves while their profile says must_change_password).
-// It stops working after seven days if it was never replaced. `update` with `mfa_required`
-// switches two-factor sign-in on or off for one person.
+// It stops working after seven days if it was never replaced.
+//
+// Two-factor sign-in removed (2026-12-09, migration 20261211000100): sign-in comes through the
+// Rexius company app, so the per-person `mfa_required` switch and `reset_mfa` are gone. A request
+// that still sends `mfa_required` (a page published before this) is accepted and the field
+// ignored. Authenticators people set up earlier are left alone: the logins are shared with the
+// other app on the project, so this function no longer reads or deletes them.
 //
 // Scope: only people with a recruiting.profiles row are listed or touched. auth.users is shared
 // with the inventory app on the same project, so this function never lists other logins, and
@@ -37,20 +41,19 @@
 // 20261115000100, which also covers the SQL Editor and the dashboard).
 //
 // Request:  POST /functions/v1/recruiting-users   JSON body {action, ...}
-//   `Authorization: Bearer <the user's Supabase JWT>`. Admins only, with a two-factor session,
-//   checked through recruiting.current_role() like every table policy. The gateway's JWT check is
+//   `Authorization: Bearer <the user's Supabase JWT>`. Admins only, checked through
+//   recruiting.current_role() like every table policy. The gateway's JWT check is
 //   off (`verify_jwt = false`) as for the other tracker functions; the function checks itself.
 //   {action: "list"}
-//   {action: "invite", email, name, role, redirect_to, delivery?: "email" | "link" | "password", mfa_required?, employee_id?}
+//   {action: "invite", email, name, role, redirect_to, delivery?: "email" | "link" | "password", employee_id?}
 //   {action: "invite_link", user_id, redirect_to}
-//   {action: "update", user_id, name?, role?, mfa_required?, employee_id?}   employee_id: digits, or null to clear
+//   {action: "update", user_id, name?, role?, employee_id?}   employee_id: digits, or null to clear
 //   {action: "temp_password", user_id}
 //   {action: "change_password", password}   any signed-in tracker user with a temporary password
 //   {action: "resend", user_id, redirect_to}
-//   {action: "reset_mfa", user_id}
 //   {action: "remove", user_id}
 // Response: JSON, always. 200 with the action's result; 400 bad input, 401 no or bad session,
-//   403 not an admin (or no two-factor session), 404 no such tracker user, 405 not POST,
+//   403 not an admin, 404 no such tracker user, 405 not POST,
 //   409 refused (last admin, already a user, own account), 500 Supabase error, 503 not configured.
 //
 // Environment:
@@ -135,10 +138,10 @@ function fail(where: string, err: { message?: string } | null | undefined): neve
 
 interface Profile {
   user_id: string; role: Role; name: string; location: string | null; created_at: string;
-  mfa_required: boolean; must_change_password: boolean; temp_password_expires_at: string | null;
+  must_change_password: boolean; temp_password_expires_at: string | null;
   login_made_by_tracker: boolean; employee_id: string | null;
 }
-const PROFILE_COLS = "user_id, role, name, location, created_at, mfa_required, must_change_password, temp_password_expires_at, login_made_by_tracker, employee_id";
+const PROFILE_COLS = "user_id, role, name, location, created_at, must_change_password, temp_password_expires_at, login_made_by_tracker, employee_id";
 const NOT_OUR_LOGIN = "This login was not made by the tracker (they had it for another Rexius app first), so the tracker will not change how it signs in. They use the password they already have and reset it where they got it.";
 const TEMP_PASSWORD_DAYS = 7;
 
@@ -185,11 +188,6 @@ async function profileOf(admin: SupabaseClient, userId: string): Promise<Profile
 async function describe(admin: SupabaseClient, p: Profile, selfId: string): Promise<Json> {
   const u = await admin.auth.admin.getUserById(p.user_id);
   const user = u.data?.user ?? null;
-  let authenticators = 0;
-  if (user) {
-    const f = await admin.auth.admin.mfa.listFactors({ userId: p.user_id });
-    if (!f.error) authenticators = (f.data?.factors ?? []).filter((x) => x.status === "verified").length;
-  }
   return {
     user_id: p.user_id, name: p.name, role: p.role, location: p.location, added_at: p.created_at,
     email: user?.email ?? null,
@@ -197,8 +195,6 @@ async function describe(admin: SupabaseClient, p: Profile, selfId: string): Prom
     // An invited person has no confirmed email until they open the link and choose a password.
     accepted: !!(user?.email_confirmed_at),
     last_sign_in_at: user?.last_sign_in_at ?? null,
-    authenticators,
-    mfa_required: p.mfa_required,
     must_change_password: p.must_change_password,
     temp_password_expires_at: p.temp_password_expires_at,
     login_made_by_tracker: p.login_made_by_tracker,
@@ -246,7 +242,6 @@ async function invite(admin: SupabaseClient, body: Json, selfId: string): Promis
   const redirectTo = siteFor(body.redirect_to);
   const byLink = body.delivery === "link";
   const byPassword = body.delivery === "password";
-  const mfaRequired = body.mfa_required !== false;
   const employeeId = employeeIdOf(body.employee_id) ?? null;
   if (employeeId) await employeeIdFree(admin, employeeId, null);
 
@@ -263,8 +258,7 @@ async function invite(admin: SupabaseClient, body: Json, selfId: string): Promis
   let password: string | null = null;
   if (existing && existing.email_confirmed_at) {
     // Someone with a working login on the shared project (the other app): give them the role.
-    // They sign in with the password they have; the tracker asks them to set up an
-    // authenticator on the first sign-in.
+    // They sign in with the password they have.
     userId = existing.id;
   } else if (existing) {
     // A login nobody has confirmed and that has no tracker profile is another app's pending
@@ -290,7 +284,7 @@ async function invite(admin: SupabaseClient, body: Json, selfId: string): Promis
   }
 
   const ins = await admin.schema("recruiting").from("profiles").insert({
-    user_id: userId, role, name, mfa_required: mfaRequired,
+    user_id: userId, role, name,
     must_change_password: !!password, temp_password_expires_at: password ? tempExpiry() : null,
     login_made_by_tracker: !existing, employee_id: employeeId,
   });
@@ -299,7 +293,7 @@ async function invite(admin: SupabaseClient, body: Json, selfId: string): Promis
     if (!existing) await admin.auth.admin.deleteUser(userId);
     fail("save the profile", ins.error);
   }
-  console.log(`[${FUNCTION}] invite: ${role} added by ${selfId}${emailed ? ", email sent" : link ? ", link made" : password ? ", temporary password made" : ", existing login"}${mfaRequired ? "" : ", two-factor off"}`);
+  console.log(`[${FUNCTION}] invite: ${role} added by ${selfId}${emailed ? ", email sent" : link ? ", link made" : password ? ", temporary password made" : ", existing login"}`);
   return { user: await describe(admin, await profileOf(admin, userId), selfId), emailed, link, password, redirect_to: emailed || link ? redirectTo : null };
 }
 
@@ -318,10 +312,6 @@ async function update(admin: SupabaseClient, body: Json, selfId: string): Promis
       throw new Refused(409, "You cannot take away your own admin role. Ask another admin to do it.");
     }
     patch.role = body.role;
-  }
-  if (body.mfa_required !== undefined) {
-    if (typeof body.mfa_required !== "boolean") throw new Refused(400, "mfa_required must be true or false.");
-    patch.mfa_required = body.mfa_required;
   }
   const employeeId = employeeIdOf(body.employee_id);
   if (employeeId !== undefined) {
@@ -408,22 +398,6 @@ async function changePassword(admin: SupabaseClient, supabaseUrl: string, anonKe
   return { changed: true };
 }
 
-async function resetMfa(admin: SupabaseClient, body: Json, selfId: string): Promise<Json> {
-  if (!isUuid(body.user_id)) throw new Refused(400, "Missing user_id.");
-  if (body.user_id === selfId) throw new Refused(409, "Manage your own authenticators on the Security page.");
-  const p = await profileOf(admin, body.user_id);
-  const f = await admin.auth.admin.mfa.listFactors({ userId: p.user_id });
-  if (f.error) fail("read their authenticators", f.error);
-  let removed = 0;
-  for (const factor of f.data?.factors ?? []) {
-    const d = await admin.auth.admin.mfa.deleteFactor({ userId: p.user_id, id: factor.id });
-    if (d.error) fail("remove an authenticator", d.error);
-    removed++;
-  }
-  console.log(`[${FUNCTION}] reset_mfa: ${removed} factor(s) by ${selfId}`);
-  return { user: await describe(admin, p, selfId), removed };
-}
-
 async function remove(admin: SupabaseClient, body: Json, selfId: string): Promise<Json> {
   if (!isUuid(body.user_id)) throw new Refused(400, "Missing user_id.");
   if (body.user_id === selfId) throw new Refused(409, "You cannot remove yourself. Ask another admin to do it.");
@@ -453,8 +427,8 @@ Deno.serve(async (req: Request): Promise<Response> => {
   const serviceKey = env("SUPABASE_SERVICE_ROLE_KEY");
   if (!supabaseUrl || !anonKey || !serviceKey) return json(503, { error: "function not configured (Supabase environment)" });
 
-  // 1. Who is calling: an admin whose session current_role() accepts (two-factor unless an admin
-  //    switched it off for them). `change_password` is the exception, handled before that check.
+  // 1. Who is calling: an admin whose session current_role() accepts. `change_password` is the
+  //    exception, handled before that check.
   const token = (req.headers.get("authorization") ?? "").replace(/^Bearer\s+/i, "").trim();
   if (!token) return json(401, { error: "sign in first" });
   const asUser = createClient(supabaseUrl, anonKey, { global: { headers: { Authorization: `Bearer ${token}` } }, auth: { persistSession: false } });
@@ -479,7 +453,6 @@ Deno.serve(async (req: Request): Promise<Response> => {
       case "resend": return json(200, await resend(admin, body, selfId));
       case "invite_link": return json(200, await inviteLinkFor(admin, body, selfId));
       case "temp_password": return json(200, await setTempPassword(admin, body, selfId));
-      case "reset_mfa": return json(200, await resetMfa(admin, body, selfId));
       case "remove": return json(200, await remove(admin, body, selfId));
       default: return json(400, { error: "unknown action" });
     }

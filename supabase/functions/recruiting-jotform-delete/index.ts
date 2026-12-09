@@ -8,8 +8,8 @@
 //
 // Request:  POST /functions/v1/recruiting-jotform-delete   { "application_ids": ["<uuid>", ...] }
 //   1 to 25 applications (MAX_PER_REQUEST); the page sends larger selections in parts.
-//   `Authorization: Bearer <the user's Supabase JWT>`. An admin with a two-factor session,
-//   checked through recruiting.current_role() like every table policy. Admins only since
+//   `Authorization: Bearer <the user's Supabase JWT>`. An admin, checked through
+//   recruiting.current_role() like every table policy. Admins only since
 //   2026-12-09 (HR too for the first few hours): a delete through Jotform's API is permanent,
 //   so it is kept to admins. HR still delete an application from the tracker alone, in the
 //   browser, which leaves the submission in Jotform. The gateway's JWT check is off (`verify_jwt =
@@ -86,7 +86,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
   if (!supabaseUrl || !anonKey || !serviceKey) return json(503, { error: "function not configured (Supabase environment)" });
   if (!apiKey) return json(503, { error: "function not configured (JOTFORM_API_KEY_FULL or JOTFORM_API_KEY)" });
 
-  // 1. Who is calling: admin or hr with a two-factor session, nobody else.
+  // 1. Who is calling: an admin, nobody else.
   const token = (req.headers.get("authorization") ?? "").replace(/^Bearer\s+/i, "").trim();
   if (!token) return json(401, { error: "sign in first" });
   const asUser = createClient(supabaseUrl, anonKey, { global: { headers: { Authorization: `Bearer ${token}` } }, auth: { persistSession: false } });

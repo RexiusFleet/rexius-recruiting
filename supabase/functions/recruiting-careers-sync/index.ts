@@ -18,7 +18,7 @@
 // Request:  POST, JSON body {} or {"dry_run": true} (plan only: nothing written, no run row).
 //   Either header `x-market-check-secret` with MARKET_CHECK_SECRET (the daily pg_cron job,
 //   recruiting.request_careers_sync()), or `Authorization: Bearer <a staff user's Supabase JWT>`
-//   (admin or hr with a two-factor session: the "Check now" button on the Positions page).
+//   (admin or hr: the "Check now" button on the Positions page).
 //   The gateway's JWT check is off (`verify_jwt = false`); the function checks itself.
 // Response: JSON, always.
 //   200 {ok, dry_run, pages_listed, changes: [...], flags: [...], error?}
@@ -136,7 +136,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
     if (who.error || !who.data.user) return json(401, { error: "invalid session" });
     const role = await asUser.schema("recruiting").rpc("current_role");
     if (role.error) { console.error(`[${FUNCTION}] current_role: ${role.error.message}`); return json(500, { error: "could not check your role" }); }
-    if (role.data !== "admin" && role.data !== "hr") return json(403, { error: "only HR and admins can check the careers page (two-factor session needed)" });
+    if (role.data !== "admin" && role.data !== "hr") return json(403, { error: "only HR and admins can check the careers page" });
     trigger = "manual"; requestedBy = who.data.user.id;
   }
 

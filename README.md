@@ -36,7 +36,7 @@ published to GitHub Pages at https://rexiusfleet.github.io/rexius-recruiting/ (s
 | `scripts/db-migrate.mjs` | The migration runner behind `npm run db:migrate`, `npm run db:status` and `npm run db:print` | 2 |
 | `scripts/make-admin.mjs`, `scripts/make-admin.sql` | Give an auth user the admin role (`npm run db:make-admin`, or paste the SQL) | 3 |
 | `scripts/test-policies.sql` | Policy checks as every role against the local stack (271 checks after the contact date) | 3+ |
-| `supabase/functions/recruiting-users/` | Edge Function behind the admin Users page: invite, change role or name, re-send, reset authenticators, temporary passwords, two-factor per person, remove ("What the Users page created", "What the testing sign-in change created") | users |
+| `supabase/functions/recruiting-users/` | Edge Function behind the admin Users page: invite, change role or name, re-send, temporary passwords, employee numbers, remove ("What the Users page created", "What the testing sign-in change created", "What removing two-factor did") | users |
 | `package.json` | The runner's `pg` dependency, `@supabase/supabase-js` for the backfill, and the npm scripts. The frontend has no build step | 2+ |
 | `web/file-viewer.js` | The in-app viewer for resumes, portfolios, scans and the application PDF (PDFs and images shown in the tracker, with Download). See "What the file viewer created" | later |
 | `web/pdf-kit.js`, `web/assets/fonts/` | The shared page frame, type and page-break rules for every PDF the tracker builds (application hand-off, market check, national check), and the four Public Sans weights it embeds (SIL Open Font License, `OFL.txt` beside them). See "What the PDF restyle created" | 9a+ |
@@ -480,6 +480,9 @@ the footer note); the drawer button downloads without errors. As manager, the sa
 produces the curated document only and no notes or tags reach the model.
 
 ## What the two-factor change created
+
+**Removed on 2026-12-09** (see "What removing two-factor did"). This section is kept as the
+record of how it worked.
 
 Two-factor sign-in for every tracker user (2026-10-28). Each account needs an authenticator app
 (TOTP: Google Authenticator, Microsoft Authenticator, 1Password, Authy and the like); a password
@@ -2967,6 +2970,62 @@ npx supabase functions deploy recruiting-users --no-verify-jwt --project-ref hib
 
 Then merge the pull request (that publishes `web/`).
 
+## What removing two-factor did
+
+Two-factor sign-in removed from the tracker (decided by Andy on 2026-12-09, branch
+`claude/drop-two-factor`, migration `20261211000100_remove_two_factor.sql`). Sign-in now comes
+through the Rexius company app, whose tokens never carry `aal2`, and two-factor was designed
+before that layer existed. **After this change, a direct email-and-password sign-in alone opens
+the tracker** for anyone who has a profile; there is no authenticator code at any point.
+
+- **`recruiting.current_role()`** no longer looks at the JWT's `aal` claim or at
+  `profiles.mfa_required`. It still returns null for a login with no profile and for a profile
+  that holds an admin's temporary password (`must_change_password`), which opens nothing until
+  the person chooses their own password. The own-row policy on `profiles` is renamed from
+  "... before MFA" to "profiles: users can read their own row".
+- **`profiles.mfa_required`** is left in place, unused, for now: the page that is live until this
+  change merges still reads it at sign-in, so dropping it first would break sign-in in the gap. A
+  follow-up migration drops it once the new page is published.
+- **Authenticators already set up are not deleted.** `auth.users` and `auth.mfa_factors` are
+  shared with the Apparel app, so the tracker stops asking for them and leaves them alone. One
+  side effect: Supabase Auth itself asks for the code before it changes the password of a login
+  that has an authenticator, so such a person cannot choose a new password through a sign-in or
+  reset link. The page says so and points them to an admin's **Temporary password**, which is
+  set through `recruiting-users` and is not affected.
+- **`web/`:** the "Set up two-factor" and "Enter your code" screens are gone, and so is the
+  **Security** page (`web/security.js`), which held nothing but authenticator management. The
+  Rexius company-app sign-in (`rxCheckProfile` in `web/app.js`) no longer refuses a token that
+  is not `aal2`. The Users page loses its **Two-factor** column, its **Reset authenticator**
+  button and the "Require an authenticator app" box in **Add user**.
+- **`recruiting-users`:** the `reset_mfa` action is gone, `invite` and `update` ignore an
+  `mfa_required` field instead of storing it (so the old page keeps working until the merge),
+  and `list` no longer counts authenticators. The other functions changed only in comments and
+  in the wording of two refusals (`recruiting-form-dropdowns`, `recruiting-careers-sync`); they
+  check the role through `current_role()` as before, so they pick the change up from the
+  database without a redeploy.
+- **Tests:** `scripts/test-policies.sql` now checks that an `aal1` session (password only) and a
+  JWT with no `aal` claim have their role, that `mfa_required` no longer matters, and that a
+  temporary password still opens nothing at either level. The checks that used a password-only
+  session as a stand-in for "no access" use a login with no profile instead.
+
+What this leaves to watch: with no second factor, password strength and the shared GitHub
+Pages address matter more. Anyone with a profile who signs in here directly is protected by
+their password alone, and the session saved in the browser is readable by scripts on the other
+sites that share `rexiusfleet.github.io` ("What the review fixes created" has the steps for a
+domain of the tracker's own).
+
+To turn it on, in this order:
+
+```sh
+npm run db:migrate
+npx supabase functions deploy recruiting-users --no-verify-jwt --project-ref hibjqcgitqtgmkurghlw
+npx supabase functions deploy recruiting-form-dropdowns --no-verify-jwt --project-ref hibjqcgitqtgmkurghlw
+npx supabase functions deploy recruiting-careers-sync --no-verify-jwt --project-ref hibjqcgitqtgmkurghlw
+```
+
+Then merge the pull request (that publishes `web/`). Once the new page is live, the follow-up
+migration drops `profiles.mfa_required`.
+
 ## Manual steps in Supabase (do these in order)
 
 You need: a terminal with Node 22 or newer (the Supabase CLI runs through `npx`; the
@@ -3112,9 +3171,9 @@ Dashboard → **Authentication** → **Sign In / Providers**:
 
 Dashboard → **Authentication** → **Multi-Factor**:
 
-- **TOTP** (authenticator app): enabled, with enrolment and verification both allowed. It is on
-  by default; only check it. The tracker requires it for every user (see "What the two-factor
-  change created").
+- **TOTP** (authenticator app): the tracker no longer uses it (two-factor removed 2026-12-09,
+  "What removing two-factor did"). Leave the setting as it is: the project is shared with the
+  Apparel app, and logins that set up an authenticator earlier keep it.
 
 Do these in the dashboard, not with `npx supabase config push`. Auth URLs and exposed schemas
 are project-wide settings shared with the inventory app, and a config push from either repo
@@ -3320,9 +3379,9 @@ row-level security and the page ships only the public key.
    stay as they are; both link to the Site URL.
 8. **Invite each HR user and manager.** Sign in as an admin and open the **Users** tab
    ("What the Users page created"). **Invite someone** takes their email, name and role and sends
-   the email; they click the link, land on the site, choose a password, set up an authenticator,
-   and are in. If the link has expired, **Re-send invite** sends a fresh one. Changing a role,
-   resetting a lost authenticator and removing access are on the same page.
+   the email; they click the link, land on the site, choose a password,
+   and are in. If the link has expired, **Re-send invite** sends a fresh one. Changing a role
+   and removing access are on the same page.
    Without an admin who can sign in, the old route still works: **Authentication → Users →
    Invite user** in the dashboard, then `scripts/make-profile.sql` in the SQL Editor straight
    away, before they open the email, so they do not land on the "No access" screen.
@@ -3640,7 +3699,7 @@ on the developer's machine.
 | Layer | What it guarantees | How it is enforced |
 | --- | --- | --- |
 | Public API key (`anon` / publishable) | Identifies the project; grants nothing | `anon` has no `usage` on schema `recruiting`, so every unauthenticated request fails at the schema before reaching a table. Verified with the curl check in step 5 |
-| Sign-in | Accounts exist only when an admin creates or invites them, and a password alone reaches no data | Public signup is off (step 6). Email + password through Supabase Auth, confirmations on, then a code from an authenticator app on every sign-in: `recruiting.current_role()` is null unless the JWT says `aal2`, so a stolen or guessed password gets the "enter your code" screen and nothing else. Invite and reset links only return to addresses on the redirect allow list |
+| Sign-in | Accounts exist only when an admin creates or invites them | Public signup is off (step 6). People sign in through the Rexius company app, or here with email and password through Supabase Auth. **Since 2026-12-09 there is no second factor: a password alone opens the tracker for anyone with a profile** ("What removing two-factor did"), so a stolen or guessed password reaches whatever that person's role can see. A temporary password from an admin opens nothing until it is replaced. Invite and reset links only return to addresses on the redirect allow list |
 | Hosting | The published page holds no data and no secret | GitHub Pages serves static files from `web/`; the only project-specific values are the URL and publishable key, which grant nothing (row above). A Pages site is public, so the sign-in card is visible to anyone; nothing behind it is |
 | Profile row | A login without a `recruiting.profiles` row sees nothing | Every policy calls `recruiting.current_role()`, which returns null without a profile. `scripts/test-policies.sql` checks this for every table and the curated view |
 | Role | Managers and advertisers never see notes, tags, raw answers, offers, referrals, contacts or history; HR and advertisers see no Claude costs, and HR no ad spend | Managers and advertisers have no select policy on those tables; they read `applications_for_managers`, which does not contain those columns. `channel_spend` and the spend and cost views are admin and advertiser only (`sees_spend()`), `message_translations` admin only ("What the roles change created") |

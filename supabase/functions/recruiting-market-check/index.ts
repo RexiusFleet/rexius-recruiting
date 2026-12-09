@@ -23,7 +23,7 @@
 // Request:  POST /functions/v1/recruiting-market-check   body {"position_id": "<uuid>", "trigger"?: "manual"|"schedule"|"opened"}
 //   Two callers, one of which must identify itself:
 //     * the tracker (Check now button): `Authorization: Bearer <the user's Supabase JWT>`;
-//       the user must be admin or hr with a two-factor (aal2) session, checked through
+//       the user must be admin or hr, checked through
 //       recruiting.current_role() exactly like every table policy;
 //     * Postgres (the daily pg_cron job and the "became open" trigger, both through pg_net):
 //       header `x-market-check-secret` equal to the function secret MARKET_CHECK_SECRET,
