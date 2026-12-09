@@ -417,6 +417,12 @@ verify_jwt = false
 # HOSTED PROJECT TOO: deploy with `--no-verify-jwt` (README "What reading the scan created").
 [functions.recruiting-scan-read]
 verify_jwt = false
+# Deleting an application from Jotform as well as the tracker. Tracker only (the user's JWT,
+# checked by the function through recruiting.current_role(): admin or hr), same scheme as the
+# summary. HOSTED PROJECT TOO: deploy with `--no-verify-jwt` (README "What deleting from Jotform
+# created").
+[functions.recruiting-jotform-delete]
+verify_jwt = false
 
 [functions.recruiting-retention]
 verify_jwt = false

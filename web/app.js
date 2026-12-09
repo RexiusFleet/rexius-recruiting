@@ -1889,29 +1889,122 @@
 
   // Delete (admin and HR, 2026-12-04): for spam, tests and duplicates. Status, notes, contacts,
   // offers and files go with it; the database logs the deletion (no name) so the daily purge
-  // removes the files from Storage, and a Jotform submission is never imported again. Jotform
-  // keeps the original. Not for real applicants who were not hired: move those to a stage.
+  // removes the files from Storage, and a Jotform submission is never imported again. Not for
+  // real applicants who were not hired: move those to a stage.
+  // Since 2026-12-09 one window does it for one application (from the drawer) or for the ones
+  // ticked in the list, and it can delete the submission from Jotform as well (below).
   function deleteSection(body, a) {
     var sec = el("details", "sec fold danger-fold");
     var sum = el("summary"); sum.appendChild(el("h3", null, "Delete")); sec.appendChild(sum); body.appendChild(sec);
-    sec.appendChild(el("p", "hint", "For spam, tests and duplicates only. A real applicant who was not picked goes to a stage such as Not selected, so the reports stay right. Deleting removes the application with its status, notes, contact log, offers and files from the tracker for good" +
-      (a.origin === "manual" ? "." : "; the submission stays in Jotform and will not be imported again.")));
-    var b = el("button", "btn small danger", "Delete this application"); b.type = "button";
-    b.addEventListener("click", function () { deleteApplication(a, b); });
+    sec.appendChild(el("p", "hint", "For spam, tests and duplicates only. A real applicant who was not picked goes to a stage such as Not selected, so the reports stay right. Deleting removes the application with its status, notes, contact log, offers and files" +
+      (a.origin === "manual" ? "." : "; the submission stays in Jotform and will not be imported again, unless you choose to delete it there too.")));
+    var b = el("button", "btn small danger", "Delete this application…"); b.type = "button";
+    b.addEventListener("click", function () { openDeleteModal([a]); });
     sec.appendChild(b);
   }
-  async function deleteApplication(a, btn) {
-    if (!confirm("Delete the application from " + (a.name || "this applicant") + "?\n\nIt cannot be undone in the tracker.")) return;
-    btn.disabled = true; btn.textContent = "Deleting…";
-    var r = await sb.from("applications").delete().eq("id", a.id).select("id");
-    if (r.error || !r.data || !r.data.length) {
-      btn.disabled = false; btn.textContent = "Delete this application";
-      notice("Could not delete the application: " + (r.error ? errText(r.error) : "the database refused it (only admins and HR can delete)."));
-      return;
+
+  // ---------- Delete window (staff) ----------
+  // Lists what is about to go and asks once. Unticked, "Also delete from Jotform" leaves the
+  // submission in Jotform (the tracker never imports it again) and the rows are deleted from
+  // here, as before. Ticked, the applications that came through Jotform go to the Edge Function
+  // recruiting-jotform-delete, which deletes the submission in Jotform first (it lands in
+  // Jotform's Trash, kept up to 30 days) and then the application here; when Jotform refuses,
+  // nothing is deleted, here or there. Applications typed in from paper only leave the tracker.
+  var DELETE_MAX = 50, DELETE_FN = "recruiting-jotform-delete", DELETE_FN_PART = 10;
+  var delList = [], delBusy = false;
+  function fromJotform(a) { return a.origin !== "manual" && !!a.submissionId; }
+  function openDeleteModal(list) {
+    if (!staff || !list.length) return;
+    if (list.length > DELETE_MAX) { notice("Delete at most " + DELETE_MAX + " applications at a time; " + list.length + " are selected."); return; }
+    delList = list.slice(); delBusy = false;
+    $("delJotform").checked = false;
+    drawDeleteModal("");
+    $("delModal").hidden = false;
+    $("delCancel").focus();
+  }
+  function closeDeleteModal() { if (delBusy) return; $("delModal").hidden = true; delList = []; }
+  function drawDeleteModal(note) {
+    var n = delList.length, jot = delList.filter(fromJotform).length;
+    $("delTitle").textContent = n === 1 ? "Delete this application?" : "Delete " + n + " applications?";
+    var ul = $("delList"); ul.innerHTML = "";
+    delList.forEach(function (a) {
+      var li = el("li");
+      li.appendChild(el("strong", null, a.name));
+      li.appendChild(el("span", "meta", [a.positionTitle || a.positionText, a.location, fmtDate(a.when), stageName(a.stageId), a.origin === "manual" ? "typed in from paper" : ""].filter(Boolean).join(" · ")));
+      ul.appendChild(li);
+    });
+    $("delWhat").textContent = (n === 1 ? "It goes" : "Each one goes") + " with its status, notes, contact log, offers and files. This cannot be undone in the tracker.";
+    $("delJotformBox").hidden = !jot; $("delJotformHint").hidden = !jot;
+    $("delJotformLabel").textContent = jot === n ? "Also delete " + (n === 1 ? "it" : "them") + " from Jotform" : "Also delete from Jotform the " + jot + " that came in through it";
+    $("delGo").textContent = n === 1 ? "Delete" : "Delete " + n + " applications";
+    $("delNote").textContent = note || ""; $("delNote").hidden = !note;
+  }
+  function jotformProblem(x) {
+    if (x.jotform === "wrong_form") return "left alone, because in Jotform it belongs to a different form than the tracker has it under.";
+    if (x.jotform === "deleted" || x.jotform === "already_trashed" || x.jotform === "not_found") return "it left Jotform, but the tracker did not delete it. Delete it here again.";
+    return "Jotform did not delete it, so it is still here" + (x.reason ? " (" + x.reason + ")." : ".");
+  }
+  async function runDelete() {
+    if (delBusy || !delList.length) return;
+    var list = delList.slice(), withJotform = !$("delJotformBox").hidden && $("delJotform").checked;
+    var jot = withJotform ? list.filter(fromJotform) : [];
+    var plain = withJotform ? list.filter(function (a) { return !fromJotform(a); }) : list;
+    delBusy = true;
+    var go = $("delGo"), controls = [go, $("delCancel"), $("delClose"), $("delJotform")];
+    controls.forEach(function (c) { c.disabled = true; });
+    var gone = Object.create(null), inJotform = 0, problems = [], stopped = false, done = 0;
+    function progress() { go.textContent = list.length === 1 ? "Deleting…" : "Deleting " + done + " of " + list.length + "…"; }
+    progress();
+    // Jotform first: when Jotform refuses, nothing is deleted anywhere.
+    for (var i = 0; i < jot.length && !stopped; i += DELETE_FN_PART) {
+      var part = jot.slice(i, i + DELETE_FN_PART);
+      var r = await sb.functions.invoke(DELETE_FN, { body: { application_ids: part.map(function (a) { return a.id; }) } });
+      var d = r.data;
+      if (r.error && r.error.context && typeof r.error.context.json === "function") { try { d = await r.error.context.json(); } catch (e) { d = null; } }
+      if (r.error || !d || !Array.isArray(d.results)) {
+        stopped = true; problems.push("The tracker could not ask Jotform: " + ((d && d.error) || errText(r.error)) + ".");
+        break;
+      }
+      d.results.forEach(function (x) {
+        var a = appById[x.id], who = a ? a.name : "One application";
+        if (x.tracker === "deleted") { gone[x.id] = true; inJotform++; }
+        else if (x.tracker === "missing") gone[x.id] = true;   // someone else deleted it first
+        else if (x.jotform === "refused" && !stopped) {
+          stopped = true;
+          problems.push(/read but not delete/.test(x.reason || "")
+            ? "Jotform refused: the key the tracker holds can read but not delete. An admin needs to store a Jotform key with full access before this works. Until then, untick the box to delete from the tracker only."
+            : "Jotform rejected the tracker’s key, so nothing could be deleted there. An admin needs to check the Jotform key. Until then, untick the box to delete from the tracker only.");
+        } else if (x.jotform === "limit" && !stopped) { stopped = true; problems.push("Jotform’s daily limit of calls is used up. Try again tomorrow, or untick the box to delete from the tracker only."); }
+        else if (x.jotform !== "skipped" && x.jotform !== "refused" && x.jotform !== "limit") problems.push(who + ": " + jotformProblem(x));
+      });
+      if (d.stopped) stopped = true;
+      done += part.length; progress();
     }
-    apps = apps.filter(function (x) { return x.id !== a.id; }); delete appById[a.id];
-    hideDrawer(); render();
-    notice((a.name || "The application") + " was deleted.");
+    // Then the ones that only leave the tracker.
+    for (var k = 0; k < plain.length && !stopped; k += DELETE_MAX) {
+      var ids = plain.slice(k, k + DELETE_MAX).map(function (a) { return a.id; });
+      var del = await sb.from("applications").delete().in("id", ids).select("id");
+      if (del.error) { stopped = true; problems.push("Could not delete from the tracker: " + errText(del.error) + "."); break; }
+      (del.data || []).forEach(function (row) { gone[row.id] = true; });
+      var left = ids.length - (del.data || []).length;
+      if (left) problems.push(left + (left === 1 ? " application was" : " applications were") + " not deleted: the database refused (only admins and HR can delete).");
+      done += ids.length; progress();
+    }
+    var goneIds = Object.keys(gone), n = goneIds.length;
+    if (n) {
+      apps = apps.filter(function (x) { return !gone[x.id]; });
+      goneIds.forEach(function (id) { delete appById[id]; delete picked[id]; });
+      if (selectedId && gone[selectedId]) hideDrawer();
+      render();
+    }
+    var said = !n ? "" : (n === 1 ? (list.length === 1 ? list[0].name : "1 application") + " was deleted" : n + " applications were deleted") +
+      (!inJotform ? "." : inJotform === n ? ", and " + (n === 1 ? "is" : "are") + " gone from Jotform too." : "; " + inJotform + " of them " + (inJotform === 1 ? "is" : "are") + " gone from Jotform too.");
+    delBusy = false; controls.forEach(function (c) { c.disabled = false; });
+    delList = list.filter(function (a) { return !gone[a.id]; });
+    if (!problems.length) { $("delModal").hidden = true; delList = []; notice(said || "Nothing was deleted."); return; }
+    var note = (said || "Nothing was deleted.") + " " + problems.join(" ");
+    if (!delList.length) { $("delModal").hidden = true; notice(note); return; }
+    drawDeleteModal(note);   // what is left stays listed, with the reason
   }
 
   function filesSection(body, a, manual) {
@@ -2985,6 +3078,11 @@
   $("moreBtn").addEventListener("click", function () { shown += SHOW_STEP; render(); });
   $("pickAll").addEventListener("change", function () { pickAllShown(this.checked); });
   $("appBulkClear").addEventListener("click", function () { pickAllShown(false); });
+  $("appBulkDelete").addEventListener("click", function () { openDeleteModal(sortRows(applyFilters()).filter(function (a) { return picked[a.id]; })); });
+  $("delGo").addEventListener("click", runDelete);
+  $("delCancel").addEventListener("click", closeDeleteModal);
+  $("delClose").addEventListener("click", closeDeleteModal);
+  $("delModal").addEventListener("click", function (e) { if (e.target === $("delModal")) closeDeleteModal(); });
   $("appBulkApply").addEventListener("click", bulkMove);
   $("appBulkStage").addEventListener("change", showBulkReason);
   $("appBulkTagAdd").addEventListener("click", function () { bulkTag(true); });
@@ -3009,7 +3107,7 @@
     if (document.querySelector(".modal:not([hidden])")) return;
     e.preventDefault(); stepDrawer(e.key === "j" ? 1 : -1);
   });
-  document.addEventListener("keydown", function (e) { if (e.key !== "Escape") return; if (!$("linkModal").hidden) { $("linkModal").hidden = true; if ($("linkText")) $("linkText").value = ""; } else if (!$("inviteModal").hidden) $("inviteModal").hidden = true; else if (!$("addModal").hidden) closeAddModal(); else if (!$("drawer").hidden) closeDrawer(); });
+  document.addEventListener("keydown", function (e) { if (e.key !== "Escape") return; if (!$("delModal").hidden) closeDeleteModal(); else if (!$("linkModal").hidden) { $("linkModal").hidden = true; if ($("linkText")) $("linkText").value = ""; } else if (!$("inviteModal").hidden) $("inviteModal").hidden = true; else if (!$("addModal").hidden) closeAddModal(); else if (!$("drawer").hidden) closeDrawer(); });
   $("refreshBtn").addEventListener("click", loadApps);
   // Summarize shown (summary.js): the filtered applications without a summary yet, 25 a click.
   $("summarizeBtn").addEventListener("click", function () {

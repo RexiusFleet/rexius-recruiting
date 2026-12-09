@@ -203,7 +203,7 @@
       <div class="skel" id="skel">Loading applications…</div>
       <div class="empty" id="empty" hidden></div>
       <button class="btn more" id="moreBtn" type="button" hidden></button>
-      <div class="bulkbar staff-only" id="appBulk" role="region" aria-label="Change the stage or tags of the selected applications" hidden>
+      <div class="bulkbar staff-only" id="appBulk" role="region" aria-label="Change the stage or tags of the selected applications, or delete them" hidden>
         <span id="appBulkCount" aria-live="polite"></span>
         <label>Move to <select id="appBulkStage"></select></label>
         <label id="appBulkReasonBox" hidden>Reason <select id="appBulkReason"></select></label>
@@ -213,6 +213,8 @@
         <datalist id="appBulkTagList"></datalist>
         <button class="btn small" id="appBulkTagAdd" type="button">Add tag</button>
         <button class="btn small" id="appBulkTagRemove" type="button">Remove tag</button>
+        <span class="bulk-sep" aria-hidden="true"></span>
+        <button class="btn small danger" id="appBulkDelete" type="button" title="For spam, tests and duplicates. You see the list and confirm before anything is deleted.">Delete…</button>
         <button class="linkbtn" id="appBulkClear" type="button">Clear selection</button>
       </div>
     </main>
@@ -468,6 +470,27 @@
       <button class="btn primary" id="addSave" type="submit">Save application</button>
     </div>
   </form>
+</div>
+
+<div class="modal" id="delModal" hidden role="dialog" aria-modal="true" aria-labelledby="delTitle">
+  <div class="card modal-card">
+    <div class="modal-head">
+      <div>
+        <h2 id="delTitle">Delete this application?</h2>
+        <p class="meta">For spam, tests and duplicates only. A real applicant who was not picked goes to a stage such as Not selected, so the reports stay right.</p>
+      </div>
+      <button class="close" id="delClose" aria-label="Close" type="button">×</button>
+    </div>
+    <ul class="del-list" id="delList"></ul>
+    <p class="meta" id="delWhat"></p>
+    <label class="check" id="delJotformBox" hidden><input type="checkbox" id="delJotform"> <span id="delJotformLabel">Also delete it from Jotform</span></label>
+    <p class="hint" id="delJotformHint" hidden>Left unticked, the submission stays in Jotform and is not imported again. Ticked, it also goes to Jotform's Trash, where Jotform keeps it for up to 30 days and then removes it for good.</p>
+    <div class="hint warn" id="delNote" role="status" hidden></div>
+    <div class="modal-actions">
+      <button class="btn" id="delCancel" type="button">Cancel</button>
+      <button class="btn danger" id="delGo" type="button">Delete</button>
+    </div>
+  </div>
 </div>
 
 <div class="modal" id="secModal" hidden role="dialog" aria-modal="true" aria-labelledby="secTitle">

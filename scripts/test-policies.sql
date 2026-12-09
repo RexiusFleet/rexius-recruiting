@@ -1762,6 +1762,45 @@ select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
 select pg_temp.check('delete: admin reads the deletion log', (select count(*) from recruiting.deleted_applications) = 1);
 select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
 select pg_temp.check('delete: hr does not read the deletion log', (select count(*) from recruiting.deleted_applications) = 0);
+-- Deleted from Jotform too (2026-12-09): the stamp is the function's (service role), never the browser's.
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+savepoint spj;
+do $$ begin
+  update recruiting.deleted_applications set jotform_removed_at = now(), jotform_removal = 'deleted';
+  raise notice 'UNEXPECTED: an admin stamped a Jotform removal from the browser';
+exception when insufficient_privilege then
+  raise notice 'expected: %', sqlerrm;
+end $$;
+rollback to spj;
+reset role;
+select pg_temp.check('jotform removal: nobody stamps the deletion log from the browser',
+  (select count(*) from recruiting.deleted_applications where jotform_removed_at is not null) = 0);
+set local role service_role;
+update recruiting.deleted_applications
+  set jotform_removed_at = now(), jotform_removed_by = '22222222-2222-2222-2222-222222222222', jotform_removal = 'deleted'
+  where jotform_submission_id = '6000000000000000005';
+reset role;
+select pg_temp.check('jotform removal: the function stamps what happened in Jotform and who asked',
+  (select count(*) from recruiting.deleted_applications
+    where jotform_submission_id = '6000000000000000005' and jotform_removal = 'deleted' and jotform_removed_by = deleted_by) = 1);
+savepoint spk;
+do $$ begin
+  update recruiting.deleted_applications set jotform_removal = 'restored';
+  raise notice 'UNEXPECTED: an unknown Jotform outcome was stored';
+exception when check_violation then
+  raise notice 'expected: %', sqlerrm;
+end $$;
+rollback to spk;
+savepoint spl;
+do $$ begin
+  update recruiting.deleted_applications set jotform_removed_at = null;
+  raise notice 'UNEXPECTED: a Jotform outcome was stored without its time';
+exception when check_violation then
+  raise notice 'expected: %', sqlerrm;
+end $$;
+rollback to spl;
+select pg_temp.check('jotform removal: only the three known outcomes, each with its time',
+  (select count(*) from recruiting.deleted_applications where jotform_removal = 'deleted' and jotform_removed_at is not null) = 1);
 rollback;
 
 begin;
@@ -1769,6 +1808,16 @@ insert into recruiting.applications (origin, name, submitted_at) values ('manual
 delete from recruiting.applications where name = 'Paper Person';
 select pg_temp.check('delete: a paper application logs manual/<id> and adds nothing to purged_submissions',
   (select folder ~ '^manual/[0-9a-f-]{36}$' and jotform_submission_id is null from recruiting.deleted_applications where origin = 'manual'));
+savepoint spm;
+do $$ begin
+  update recruiting.deleted_applications set jotform_removed_at = now(), jotform_removal = 'deleted' where origin = 'manual';
+  raise notice 'UNEXPECTED: a paper application was marked deleted from Jotform';
+exception when check_violation then
+  raise notice 'expected: %', sqlerrm;
+end $$;
+rollback to spm;
+select pg_temp.check('jotform removal: a paper application is never marked deleted from Jotform',
+  (select count(*) from recruiting.deleted_applications where origin = 'manual' and jotform_removal is not null) = 0);
 rollback;
 
 -- Review notes from the Security chat (2026-12-04).

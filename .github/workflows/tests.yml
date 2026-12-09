@@ -37,6 +37,7 @@ jobs:
       - run: npm run market:test
       - run: npm run jotform-check:test
       - run: npm run scan-read:test
+      - run: npm run jotform-delete:test
       - run: npm run csp:check
 
   policies:
