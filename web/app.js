@@ -105,12 +105,10 @@
   function rxCheckProfile(own, claims) {
     if (!own || !["admin", "hr", "advertiser", "manager"].includes(own.role))
       throw new Error("This account has not been given a role in Rexius Recruiter.");
-    // Preserve Recruiter's native password and MFA gates. Never fabricate an aal2 claim,
-    // change mfa_required, or treat an employee ID as proof of MFA.
+    // A temporary password from an admin is replaced through Recruiter's own sign-in first.
+    // Two-factor sign-in was removed on 2026-12-09: a Rexius token is accepted at any assurance level.
     if (own.must_change_password !== false)
       throw new Error("Sign in with your Recruiter password to complete account setup.");
-    if (own.mfa_required !== false && claims.aal !== "aal2")
-      throw new Error("Recruiter requires two-factor sign-in. Use your Recruiter password and authenticator below.");
   }
   async function rxExchange(code, refresh) {
     var generation = rx.generation, prior = rx.state, priorOwn = rx.own;
@@ -136,7 +134,7 @@
         (refresh && (!prior || prior.userId !== user.id)) || !Number.isFinite(expires) || expires <= Date.now() + 5000)
       throw new Error("Rexius returned an invalid, expired or different account token.");
     var query = new URL(RX_PROJECT + "/rest/v1/profiles");
-    query.searchParams.set("select", "user_id,role,name,location,mfa_required,must_change_password,temp_password_expires_at");
+    query.searchParams.set("select", "user_id,role,name,location,must_change_password,temp_password_expires_at");
     query.searchParams.set("user_id", "eq." + user.id);
     var profileResponse = await fetch(query.toString(), {
       method: "GET", headers: Object.assign({}, headers, { "Accept-Profile": "recruiting" }),
@@ -219,10 +217,6 @@
       Promise.resolve().then(function () { return passwordSb.auth.signOut({ scope: "local" }); })
         .catch(function () {}).finally(function () { booted = true; rxLoginError(message); });
     }
-  }
-  function rxSecurityNav() {
-    var nav = document.querySelector('#nav a[data-page="security"]');
-    if (nav) nav.hidden = authMode === "external";
   }
 
 
@@ -423,7 +417,7 @@
 
   // ---------- Views ----------
   function show(view) {
-    ["loginView", "acceptView", "setPasswordView", "mfaEnrollView", "mfaChallengeView", "noAccessView", "appView"].forEach(function (id) { $(id).hidden = id !== view; });
+    ["loginView", "acceptView", "setPasswordView", "noAccessView", "appView"].forEach(function (id) { $(id).hidden = id !== view; });
     if (view !== "appView") { hideDrawer(); currentPage = null; }
   }
 
@@ -440,7 +434,7 @@
     if (/^#invite=/.test(location.hash)) { location.reload(); return; }
     if ($("appView").hidden) return;
     var r = parseHash();
-    if (!pages[r.name] || (r.name === "security" && authMode === "external") || (r.name === "reports" && !adsWork) || (r.name === "users" && role !== "admin")) { if (location.hash && location.hash !== "#/applications") { location.hash = "#/applications"; return; } r = { name: "applications", param: "" }; }
+    if (!pages[r.name] || (r.name === "reports" && !adsWork) || (r.name === "users" && role !== "admin")) { if (location.hash && location.hash !== "#/applications") { location.hash = "#/applications"; return; } r = { name: "applications", param: "" }; }
     if (currentPage && currentPage !== r.name) { hideDrawer(); if (pages[currentPage].hide) pages[currentPage].hide(); }
     var changed = currentPage !== r.name;
     currentPage = r.name;
@@ -509,7 +503,7 @@
   // (it has to be on the redirect allow list in Supabase Auth; README step 6).
   function pageUrl() { return location.origin + location.pathname; }
   // Copied invite link: sign out whoever was signed in on this browser, redeem the token, then
-  // continue exactly as an emailed invite does (choose a password, set up an authenticator).
+  // continue exactly as an emailed invite does (choose a password).
   async function acceptInvite() {
     $("acceptError").textContent = "";
     $("acceptBtn").disabled = true;
@@ -551,81 +545,13 @@
     }
     var res = await sb.auth.updateUser({ password: p1 });
     $("setPasswordBtn").disabled = false;
+    // A login that still has an authenticator from before 2026-12-09 cannot change its password
+    // by link without that code; an admin's temporary password goes round it.
+    if (res.error && /aal2/i.test(res.error.message || "")) { $("setPasswordError").textContent = "This login still has an authenticator app from before, so its password cannot be changed by link. Ask an admin for a temporary password instead."; return; }
     if (res.error) { $("setPasswordError").textContent = res.error.message; return; }
     $("setPassword1").value = ""; $("setPassword2").value = "";
     AUTH_LINK.type = "";
     onSession(session);
-  }
-  // ---------- MFA (TOTP) ----------
-  // supabase-js 2.118: mfa.enroll returns {id, totp: {qr_code (SVG data URI), secret, uri}};
-  // challengeAndVerify does the challenge + verify round trip and stores the aal2 session.
-  var enrolFactorId = null;
-  async function showEnroll() {
-    $("mfaEnrollError").textContent = ""; $("mfaEnrollCode").value = "";
-    $("mfaQr").hidden = true; $("mfaQr").removeAttribute("src"); $("mfaSecret").textContent = "…";
-    show("mfaEnrollView");
-    var have = await sb.auth.mfa.listFactors();
-    if (have.data) for (var i = 0; i < (have.data.totp || []).length; i++) if (have.data.totp[i].status === "unverified") await sb.auth.mfa.unenroll({ factorId: have.data.totp[i].id });
-    var res = await sb.auth.mfa.enroll({ factorType: "totp", friendlyName: "Authenticator app", issuer: "Rexius Recruiter" });
-    if (res.error) { $("mfaEnrollError").textContent = "Could not start two-factor setup: " + res.error.message; return; }
-    enrolFactorId = res.data.id;
-    $("mfaQr").src = res.data.totp.qr_code; $("mfaQr").hidden = false;
-    $("mfaSecret").textContent = res.data.totp.secret;
-    $("mfaEnrollCode").focus();
-  }
-  async function finishEnroll() {
-    var code = $("mfaEnrollCode").value.replace(/\s+/g, "");
-    $("mfaEnrollError").textContent = "";
-    if (!enrolFactorId) { $("mfaEnrollError").textContent = "Setup has not started; sign out and in again."; return; }
-    if (!/^\d{6}$/.test(code)) { $("mfaEnrollError").textContent = "Enter the six digits shown in the app."; return; }
-    $("mfaEnrollBtn").disabled = true;
-    var res = await sb.auth.mfa.challengeAndVerify({ factorId: enrolFactorId, code: code });
-    $("mfaEnrollBtn").disabled = false;
-    if (res.error) { $("mfaEnrollError").textContent = /invalid|expired/i.test(res.error.message) ? "That code did not match. Wait for the app to show a new one and try again." : res.error.message; return; }
-    enrolFactorId = null;
-    await continueAfterMfa();
-  }
-  // More than one verified authenticator (Security page): the user says which device the code
-  // is from, because each device has its own secret and a code only verifies against its own.
-  var challengeFactors = [];
-  async function showChallenge(s) {
-    $("mfaChallengeError").textContent = ""; $("mfaChallengeCode").value = "";
-    $("mfaChallengeEmail").textContent = s.user.email || s.user.id;
-    var sel = $("mfaChallengeFactor"); sel.innerHTML = ""; $("mfaChallengeFactorWrap").hidden = true; challengeFactors = [];
-    show("mfaChallengeView");
-    var factors = await sb.auth.mfa.listFactors();
-    if (factors.data) challengeFactors = (factors.data.totp || []).filter(function (x) { return x.status === "verified"; });
-    if (challengeFactors.length > 1) {
-      challengeFactors.forEach(function (f) { var o = el("option", null, f.friendly_name || "Authenticator"); o.value = f.id; sel.appendChild(o); });
-      var last = null; try { last = localStorage.getItem("rr.mfaFactor"); } catch (e) {}
-      if (last && challengeFactors.some(function (f) { return f.id === last; })) sel.value = last;
-      $("mfaChallengeFactorWrap").hidden = false;
-    }
-    $("mfaChallengeCode").focus();
-  }
-  async function answerChallenge() {
-    var code = $("mfaChallengeCode").value.replace(/\s+/g, "");
-    $("mfaChallengeError").textContent = "";
-    if (!/^\d{6}$/.test(code)) { $("mfaChallengeError").textContent = "Enter the six digits shown in the app."; return; }
-    $("mfaChallengeBtn").disabled = true;
-    var f = null;
-    if (!challengeFactors.length) {
-      var factors = await sb.auth.mfa.listFactors();
-      challengeFactors = factors.data ? (factors.data.totp || []).filter(function (x) { return x.status === "verified"; }) : [];
-      if (factors.error || !challengeFactors.length) { $("mfaChallengeBtn").disabled = false; $("mfaChallengeError").textContent = "No authenticator is set up for this account: " + (factors.error ? factors.error.message : "ask an admin to reset it."); return; }
-    }
-    var chosen = $("mfaChallengeFactor").value;
-    f = challengeFactors.filter(function (x) { return x.id === chosen; })[0] || challengeFactors[0];
-    var res = await sb.auth.mfa.challengeAndVerify({ factorId: f.id, code: code });
-    $("mfaChallengeBtn").disabled = false;
-    if (res.error) { $("mfaChallengeError").textContent = /invalid|expired/i.test(res.error.message) ? "That code did not match" + (challengeFactors.length > 1 ? " the device picked above" : "") + ". Wait for the app to show a new one and try again." : res.error.message; return; }
-    try { localStorage.setItem("rr.mfaFactor", f.id); } catch (e) {}
-    await continueAfterMfa();
-  }
-  // The verified session (aal2) is now stored; re-read it and carry on to the profile.
-  async function continueAfterMfa() {
-    var res = await sb.auth.getSession();
-    onSession(res.data ? res.data.session : null);
   }
   function resetData() {
     apps = []; appById = {}; selectedId = null; filters = emptyFilters(); shown = SHOW_STEP; lastLoaded = null; picked = Object.create(null);
@@ -638,7 +564,7 @@
   }
 
   // Sign-in can report the session twice (the stored one at boot, then SIGNED_IN); run the
-  // gate once at a time so enrolment is not started twice.
+  // gate once at a time so it does not run twice over.
   var gateRunning = false, gateAgain = null;
   async function onSession(s) {
     if (gateRunning) { gateAgain = s; return; }
@@ -655,24 +581,16 @@
       if (AUTH_LINK.error) { $("loginError").textContent = "That link did not work: " + AUTH_LINK.error + ". Ask an admin for a new invite, or use the password link below."; AUTH_LINK.error = ""; }
       return;
     }
-    // The person's own profile row is readable before the second factor (migration
-    // 20261102000100), and it says how they sign in (migration 20261119000100): whether an
-    // authenticator is required, and whether they still hold a temporary password from an admin.
-    var res = authMode === "external" ? { data: rx.own, error: null } : await sb.from("profiles").select("user_id, role, name, location, mfa_required, must_change_password, temp_password_expires_at").eq("user_id", s.user.id).maybeSingle();
-    // Page published before the migration was applied: carry on as before it (two-factor for all).
-    if (res.error && res.error.code === "42703") res = await sb.from("profiles").select("user_id, role, name, location").eq("user_id", s.user.id).maybeSingle();
+    // The person's own profile row is readable whatever their state (migration 20261102000100),
+    // and it says whether they still hold a temporary password from an admin (20261119000100).
+    var res = authMode === "external" ? { data: rx.own, error: null } : await sb.from("profiles").select("user_id, role, name, location, must_change_password, temp_password_expires_at").eq("user_id", s.user.id).maybeSingle();
     if (res.error) { show("loginView"); $("loginError").textContent = "Could not read your profile: " + errText(res.error); return; }
-    var own = res.data, needMfa = !own || own.mfa_required !== false;
+    var own = res.data;
     if (authMode !== "external") {
     var viaLink = AUTH_LINK.type === "invite" || AUTH_LINK.type === "recovery";
-    // Order: password -> code, when an authenticator is required (or to change a password by
-    // link, which needs aal2 once a factor exists) -> new password after a link or a temporary
-    // password -> enrolment -> the tracker. The database returns nothing until current_role()
-    // is satisfied, whatever this page shows.
-    var aal = await sb.auth.mfa.getAuthenticatorAssuranceLevel();
-    if (aal.error) { show("loginView"); $("loginError").textContent = "Could not check two-factor status: " + aal.error.message; return; }
-    var hasFactor = aal.data.nextLevel === "aal2", verified = aal.data.currentLevel === "aal2";
-    if (!verified && hasFactor && (needMfa || viaLink)) { await showChallenge(s); return; }
+    // Order: password -> new password after a link or a temporary password -> the tracker.
+    // Two-factor sign-in was removed on 2026-12-09 (migration 20261211000100). The database
+    // returns nothing until current_role() is satisfied, whatever this page shows.
     if (viaLink) {
       tempPasswordMode = false;
       $("setPasswordEmail").textContent = s.user.email || s.user.id;
@@ -692,9 +610,7 @@
       show("setPasswordView");
       return;
     }
-    if (needMfa && !verified) { await showEnroll(); return; }
     } // native Supabase Auth gate; the external path was checked in rxExchange()
-    rxSecurityNav();
     profile = res.data; role = profile.role; staff = role === "admin" || role === "hr";
     seesSpend = role === "admin" || role === "advertiser"; adsWork = staff || role === "advertiser"; seesAiCost = role === "admin";
     $("who").textContent = profile.name + " · " + (ROLE_NAMES[role] || role);
@@ -3271,10 +3187,6 @@
   $("acceptSkip").addEventListener("click", skipInvite);
   $("signOutBtn").addEventListener("click", signOut);
   $("noAccessSignOut").addEventListener("click", signOut);
-  $("mfaEnrollForm").addEventListener("submit", function (e) { e.preventDefault(); finishEnroll(); });
-  $("mfaEnrollSignOut").addEventListener("click", signOut);
-  $("mfaChallengeForm").addEventListener("submit", function (e) { e.preventDefault(); answerChallenge(); });
-  $("mfaChallengeSignOut").addEventListener("click", signOut);
   $("q").addEventListener("input", function () { filters.q = this.value; shown = SHOW_STEP; render(); });
   $("from").addEventListener("change", function () { filters.from = this.value; render(); });
   $("to").addEventListener("change", function () { filters.to = this.value; render(); });

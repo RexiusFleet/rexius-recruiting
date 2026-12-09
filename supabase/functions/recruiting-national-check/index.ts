@@ -15,8 +15,8 @@
 // about an applicant is sent. On demand only: there is no schedule for this check.
 //
 // Request:  POST /functions/v1/recruiting-national-check   body {"position_id": "<uuid>"}
-//           Authorization: Bearer <the user's Supabase JWT>; admin or hr with a two-factor
-//           (aal2) session, checked through recruiting.current_role() like every table policy.
+//           Authorization: Bearer <the user's Supabase JWT>; admin or hr, checked
+//           through recruiting.current_role() like every table policy.
 //           Or, from Postgres (recruiting.request_national_check(), for a test run from the SQL
 //           editor; there is no schedule), the header x-market-check-secret with the same
 //           MARKET_CHECK_SECRET the local check uses.
@@ -101,7 +101,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
   if (!supabaseUrl || !serviceKey || !anonKey) return json(503, { error: "function not configured (Supabase environment)" });
   if (!apiKey) return json(503, { error: "function not configured (ANTHROPIC_API_KEY_RECRUITING)" });
 
-  // 1. Who is calling: staff with a two-factor session, or Postgres with the shared secret.
+  // 1. Who is calling: staff, or Postgres with the shared secret.
   let requestedBy: string | null = null;
   const given = req.headers.get("x-market-check-secret");
   if (given) {

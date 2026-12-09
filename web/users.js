@@ -1,11 +1,12 @@
-/* Users page (admins only): add people (with a temporary password or a sign-in link the admin passes on; by emailed invite only when config.js has emailSignIn), switch two-factor sign-in on or off per person, change their role or name, re-send an invite, clear
- * someone's authenticator apps after a lost phone, and remove access. Everything goes through
- * the Edge Function recruiting-users, which checks for an admin with a two-factor session and
- * uses the service role for the parts the browser cannot do (sending invites, reading logins,
- * removing another person's authenticators). The database refuses to lose the last admin
+/* Users page (admins only): add people (with a temporary password or a sign-in link the admin passes on; by emailed invite only when config.js has emailSignIn), change their role or name, re-send an invite,
+ * and remove access. Everything goes through the Edge Function recruiting-users, which checks
+ * for an admin and uses the service role for the parts the browser cannot do (sending invites,
+ * reading logins). Two-factor sign-in was removed on 2026-12-09. The database refuses to lose the last admin
  * (migration 20261115000100), so neither this page nor the SQL Editor can lock everyone out.
  * Only tracker users are listed: the Supabase project is shared with another app, and its other
  * logins are never shown or touched here.
+ * Employee numbers (2026-12-10): a column and an Add user field; the company-app sign-in will
+ * match people by them. Set through recruiting-users like the rest.
  */
 (function () {
   "use strict";
@@ -85,6 +86,14 @@
 
       tr.appendChild(el("td", null, u.email || "—"));
 
+      // Employee number (2026-12-10): the company-app sign-in will match people by it.
+      var tdEmp = el("td");
+      var empBtn = el("button", "linkish", u.employee_id || "Add"); empBtn.type = "button";
+      empBtn.title = u.employee_id ? "Change the employee number" : "Add the employee number";
+      empBtn.setAttribute("aria-label", (u.employee_id ? "Employee number " + u.employee_id + ", change" : "Add employee number") + " for " + u.name);
+      empBtn.addEventListener("click", function () { changeEmployee(u); });
+      tdEmp.appendChild(empBtn); tr.appendChild(tdEmp);
+
       // Role: inline select, like the stage select on the applications list.
       var tdRole = el("td");
       var sel = el("select"); sel.setAttribute("aria-label", "Role for " + u.name);
@@ -98,22 +107,11 @@
       if (!u.accepted || u.must_change_password) tdStatus.appendChild(el("span", "tag warn", "Pending"));
       tr.appendChild(tdStatus);
 
-      // Two-factor: required or not (a select, like the role), and how many authenticators.
-      var tdMfa = el("td");
-      var mfa = el("select"); mfa.setAttribute("aria-label", "Two-factor sign-in for " + u.name);
-      [["on", "Required"], ["off", "Off (password only)"]].forEach(function (x) { var o = el("option", null, x[1]); o.value = x[0]; mfa.appendChild(o); });
-      mfa.value = u.mfa_required === false ? "off" : "on";
-      mfa.addEventListener("change", function () { changeMfa(u, mfa); });
-      tdMfa.appendChild(mfa);
-      if (u.mfa_required !== false || u.authenticators) tdMfa.appendChild(el("span", "hint", " " + (u.authenticators ? u.authenticators + (u.authenticators === 1 ? " authenticator" : " authenticators") : "none set up yet")));
-      tr.appendChild(tdMfa);
-
       var tdAct = el("td"), acts = el("div", "actions"); tdAct.appendChild(acts);
       // A login the person had for another Rexius app first is not the tracker's to change.
       if (!u.is_self && u.login_made_by_tracker) addBtn(acts, "Temporary password", function () { tempPassword(u); });
       if (!u.accepted && u.login_made_by_tracker) addBtn(acts, "Copy sign-in link", function () { copyLinkFor(u); });
       if (!u.accepted && EMAIL) addBtn(acts, "Re-send invite", function () { resend(u); });
-      if (!u.is_self && u.authenticators > 0) addBtn(acts, "Reset authenticator", function () { resetMfa(u); });
       if (!u.is_self && !(u.role === "admin" && lastAdmin)) addBtn(acts, "Remove", function () { remove(u); });
       tr.appendChild(tdAct);
 
@@ -149,19 +147,6 @@
     RR.clearNotice();
     replace(r.data.user);
   }
-  async function changeMfa(u, sel) {
-    var on = sel.value === "on";
-    var msg = on
-      ? "Require an authenticator app for " + u.name + "? At their next sign-in they enter a code, or set up an app if they have none."
-      : "Let " + u.name + " sign in with a password alone? Their password is then the only thing protecting the applicant data their role can see. Meant for the testing window.";
-    if (!confirm(msg)) { sel.value = on ? "off" : "on"; return; }
-    sel.disabled = true;
-    var r = await invoke({ action: "update", user_id: u.user_id, mfa_required: on });
-    sel.disabled = false;
-    if (r.error) { sel.value = on ? "off" : "on"; RR.notice("Could not change two-factor sign-in: " + r.error); return; }
-    RR.clearNotice();
-    replace(r.data.user);
-  }
   async function tempPassword(u) {
     if (!confirm("Make a temporary password for " + u.name + " (" + (u.email || "no email") + ")? Their current password stops working, here and in any other Rexius app that uses the same login. They must choose a new one at their next sign-in.")) return;
     var r = await invoke({ action: "temp_password", user_id: u.user_id });
@@ -181,6 +166,17 @@
     replace(r.data.user);
     if (u.is_self) { var me = RR.state().profile; if (me) { me.name = name; $("who").textContent = name + " · " + me.role; } }
   }
+  async function changeEmployee(u) {
+    var v = prompt("Employee number for " + u.name + " (digits only; leave empty to clear):", u.employee_id || "");
+    if (v == null) return;
+    v = v.replace(/\s+/g, "");
+    if (v === (u.employee_id || "")) return;
+    if (v && !/^[0-9]{1,12}$/.test(v)) { RR.notice("The employee number must be digits only (at most 12)."); return; }
+    var r = await invoke({ action: "update", user_id: u.user_id, employee_id: v || null });
+    if (r.error) { RR.notice("Could not save the employee number: " + r.error); return; }
+    RR.clearNotice();
+    replace(r.data.user);
+  }
   async function resend(u) {
     var r = await invoke({ action: "resend", user_id: u.user_id, redirect_to: pageUrl() });
     if (r.error) { RR.notice("Could not re-send the invite: " + r.error); return; }
@@ -194,13 +190,6 @@
     replace(r.data.user);
     showLink(u, r.data.link);
   }
-  async function resetMfa(u) {
-    if (!confirm("Remove every authenticator " + u.name + " has set up? Use this when they have lost or replaced their phone. On their next sign-in they enter their password and set up an authenticator again.")) return;
-    var r = await invoke({ action: "reset_mfa", user_id: u.user_id });
-    if (r.error) { RR.notice("Could not reset the authenticators: " + r.error); return; }
-    RR.notice(u.name + "'s authenticators are cleared. They set up a new one on their next sign-in.");
-    replace(r.data.user);
-  }
   async function remove(u) {
     if (!confirm("Remove " + u.name + " (" + (u.email || "no email") + ") from the tracker? They lose access at once. Their notes, stage changes and contact log entries stay, with their name.")) return;
     var r = await invoke({ action: "remove", user_id: u.user_id });
@@ -213,10 +202,10 @@
   // ---------- Invite ----------
   function openInvite() {
     $("inviteError").textContent = "";
-    $("inviteEmail").value = ""; $("inviteName").value = ""; $("inviteRole").value = "hr";
+    $("inviteEmail").value = ""; $("inviteName").value = ""; $("inviteEmployee").value = ""; $("inviteRole").value = "hr";
     $("inviteSave").disabled = false;
     var d = document.querySelector('input[name="inviteDelivery"][value="password"]'); if (d) d.checked = true;
-    $("inviteEmailChoice").hidden = !EMAIL; $("inviteMfa").checked = true;
+    $("inviteEmailChoice").hidden = !EMAIL;
     $("inviteModal").hidden = false;
     $("inviteEmail").focus();
   }
@@ -224,12 +213,14 @@
   async function sendInvite(ev) {
     ev.preventDefault();
     var email = $("inviteEmail").value.trim(), name = $("inviteName").value.trim(), role = $("inviteRole").value;
+    var employee = $("inviteEmployee").value.replace(/\s+/g, "");
     $("inviteError").textContent = "";
     if (!email || !name) { $("inviteError").textContent = "Enter an email and a name."; return; }
+    if (employee && !/^[0-9]{1,12}$/.test(employee)) { $("inviteError").textContent = "The employee number must be digits only (at most 12)."; return; }
     if (!/@rexius\.com$/i.test(email) && !confirm(email + " is not a rexius.com address. Invite them anyway?")) return;
     $("inviteSave").disabled = true;
     var delivery = (document.querySelector('input[name="inviteDelivery"]:checked') || {}).value || "password";
-    var r = await invoke({ action: "invite", email: email, name: name, role: role, redirect_to: pageUrl(), delivery: delivery, mfa_required: $("inviteMfa").checked });
+    var r = await invoke({ action: "invite", email: email, name: name, role: role, redirect_to: pageUrl(), delivery: delivery, employee_id: employee || null });
     $("inviteSave").disabled = false;
     if (r.error) { $("inviteError").textContent = r.error; return; }
     closeInvite();

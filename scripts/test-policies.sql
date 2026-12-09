@@ -11,8 +11,8 @@
 \pset tuples_only on
 
 -- Helper: impersonate a Data API request for a given user id (or anon).
--- `aal` is the JWT's authenticator assurance level: aal2 (the default here) after the second
--- factor, aal1 after a password only. Migration 20261102000100 makes current_role() null at aal1.
+-- `aal` is the JWT's authenticator assurance level: aal2 after an authenticator code, aal1 after a
+-- password only. Since 20261211000100 current_role() ignores it (two-factor sign-in removed).
 create or replace function pg_temp.as_user(uid text, aal text default 'aal2') returns void language plpgsql as $$
 begin
   if uid is null then
@@ -196,53 +196,45 @@ select pg_temp.check('no profile: zero profiles', (select count(*) from recruiti
 select pg_temp.check('no profile: zero documents', (select count(*) from recruiting.documents) = 0);
 rollback;
 
--- ----- password only, no second factor (aal1) ----------------------------------------------
--- The admin from the first block, before entering the authenticator code: nothing but their
--- own profile row.
+-- ----- password only, no second factor (aal1): opens the tracker since 20261211000100 --------
 begin;
 select pg_temp.as_user('11111111-1111-1111-1111-111111111111', 'aal1');
-select pg_temp.check('aal1 admin: role is null', recruiting.current_role() is null);
-select pg_temp.check('aal1 admin: not staff', recruiting.is_staff() is not true);
-select pg_temp.check('aal1 admin: zero applications', (select count(*) from recruiting.applications) = 0);
-select pg_temp.check('aal1 admin: zero rows in curated view', (select count(*) from recruiting.applications_for_managers) = 0);
-select pg_temp.check('aal1 admin: zero stages', (select count(*) from recruiting.stages) = 0);
-select pg_temp.check('aal1 admin: zero documents', (select count(*) from recruiting.documents) = 0);
-select pg_temp.check('aal1 admin: zero report rows', (select count(*) from recruiting.report_position_funnel) = 0);
-select pg_temp.check('aal1 admin: sees only their own profile row',
-  (select count(*) from recruiting.profiles) = 1 and (select user_id from recruiting.profiles) = '11111111-1111-1111-1111-111111111111');
-update recruiting.profiles set role = 'hr' where user_id = '11111111-1111-1111-1111-111111111111';
-select pg_temp.check('aal1 admin: cannot change own role (update filtered out)',
-  (select role from recruiting.profiles where user_id = '11111111-1111-1111-1111-111111111111') = 'admin');
-select pg_temp.check('aal1 admin: zero storage objects visible', (select count(*) from storage.objects where bucket_id = 'recruiting-files') = 0);
-rollback;
--- ----- testing window (20261119000100): two-factor off per person, temporary passwords ------
-begin;
-update recruiting.profiles set mfa_required = false where user_id = '33333333-3333-3333-3333-333333333333';
-select pg_temp.as_user('33333333-3333-3333-3333-333333333333', 'aal1');
-select pg_temp.check('2fa off, aal1 manager: role is manager', recruiting.current_role() = 'manager');
-select pg_temp.check('2fa off, aal1 manager: reads the curated view', (select count(*) from recruiting.applications_for_managers) > 0);
-update recruiting.profiles set mfa_required = true, role = 'admin' where user_id = '33333333-3333-3333-3333-333333333333';
-select pg_temp.check('2fa off, aal1 manager: cannot change own profile',
-  (select role = 'manager' and not mfa_required from recruiting.profiles where user_id = '33333333-3333-3333-3333-333333333333'));
+select pg_temp.check('aal1 admin: role is admin (two-factor removed)', recruiting.current_role() = 'admin');
+select pg_temp.check('aal1 admin: reads all applications', (select count(*) from recruiting.applications) = 5);
 select pg_temp.as_user('22222222-2222-2222-2222-222222222222', 'aal1');
-select pg_temp.check('2fa off for someone else: hr at aal1 still has no role', recruiting.current_role() is null);
+select pg_temp.check('aal1 hr: role is hr', recruiting.current_role() = 'hr');
+select pg_temp.as_user('33333333-3333-3333-3333-333333333333', 'aal1');
+select pg_temp.check('aal1 manager: role is manager, still only the curated view',
+  recruiting.current_role() = 'manager' and (select count(*) from recruiting.applications) = 0
+  and (select count(*) from recruiting.applications_for_managers) > 0);
+reset role;
+select pg_temp.check('profiles.mfa_required is dropped (20261211000200)',
+  not exists (select 1 from information_schema.columns where table_schema = 'recruiting' and table_name = 'profiles' and column_name = 'mfa_required'));
+select pg_temp.check('the own-row policy is renamed',
+  exists (select 1 from pg_policies where schemaname = 'recruiting' and tablename = 'profiles' and policyname = 'profiles: users can read their own row'));
 rollback;
+-- ----- temporary passwords (20261119000100): no role until replaced, whatever the assurance level
 begin;
-update recruiting.profiles set must_change_password = true, mfa_required = false where user_id = '11111111-1111-1111-1111-111111111111';
+update recruiting.profiles set must_change_password = true where user_id = '11111111-1111-1111-1111-111111111111';
 select pg_temp.as_user('11111111-1111-1111-1111-111111111111', 'aal1');
 select pg_temp.check('temporary password, aal1: role is null', recruiting.current_role() is null);
 select pg_temp.check('temporary password, aal1: zero applications', (select count(*) from recruiting.applications) = 0);
+select pg_temp.check('temporary password: still reads their own profile row',
+  (select count(*) from recruiting.profiles) = 1 and (select user_id from recruiting.profiles) = '11111111-1111-1111-1111-111111111111');
 update recruiting.profiles set must_change_password = false where user_id = '11111111-1111-1111-1111-111111111111';
 select pg_temp.check('temporary password: cannot clear the mark from the browser',
   (select must_change_password from recruiting.profiles where user_id = '11111111-1111-1111-1111-111111111111'));
+update recruiting.profiles set role = 'hr' where user_id = '11111111-1111-1111-1111-111111111111';
+select pg_temp.check('temporary password: cannot change own role (update filtered out)',
+  (select role from recruiting.profiles where user_id = '11111111-1111-1111-1111-111111111111') = 'admin');
 select pg_temp.as_user('11111111-1111-1111-1111-111111111111', 'aal2');
 select pg_temp.check('temporary password, aal2: role is still null', recruiting.current_role() is null);
 rollback;
--- A JWT with no aal claim at all counts as aal1.
+-- A JWT with no aal claim at all (as a Rexius company-app token may be) has the role.
 begin;
 select set_config('request.jwt.claims', '{"sub":"11111111-1111-1111-1111-111111111111","role":"authenticated"}', true);
 set local role authenticated;
-select pg_temp.check('no aal claim: role is null', recruiting.current_role() is null);
+select pg_temp.check('no aal claim: role is admin', recruiting.current_role() = 'admin');
 rollback;
 
 -- ----- anon --------------------------------------------------------------------------------
@@ -684,8 +676,6 @@ rollback;
 begin;
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
 select pg_temp.check('no profile: sees no market checks', (select count(*) from recruiting.market_checks) = 0);
-select pg_temp.as_user('22222222-2222-2222-2222-222222222222', 'aal1');
-select pg_temp.check('hr at aal1: sees no market checks', (select count(*) from recruiting.market_checks) = 0);
 select pg_temp.as_user(null);
 savepoint sp;
 do $$ begin
@@ -775,8 +765,6 @@ rollback;
 begin;
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
 select pg_temp.check('no profile: sees no national checks', (select count(*) from recruiting.national_checks) = 0);
-select pg_temp.as_user('22222222-2222-2222-2222-222222222222', 'aal1');
-select pg_temp.check('hr at aal1: sees no national checks', (select count(*) from recruiting.national_checks) = 0);
 rollback;
 
 begin;
@@ -957,8 +945,6 @@ update recruiting.position_pay_history set note = 'manager edit';
 select pg_temp.check('manager: cannot change a pay note', (select count(*) from recruiting.position_pay_history where note = 'manager edit') = 0);
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
 select pg_temp.check('no profile: sees no openings or pay history', (select count(*) from recruiting.position_openings) + (select count(*) from recruiting.position_pay_history) = 0);
-select pg_temp.as_user('22222222-2222-2222-2222-222222222222', 'aal1');
-select pg_temp.check('hr at aal1: sees no openings or pay history', (select count(*) from recruiting.position_openings) + (select count(*) from recruiting.position_pay_history) = 0);
 rollback;
 
 -- ----- Phase 9b: applicant summaries and translation ----------------------------------------
@@ -1021,8 +1007,6 @@ select pg_temp.check('manager: translation items carry key, label, original and 
   = array['english', 'key', 'label', 'original']);
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
 select pg_temp.check('no profile: sees no applicant summaries', (select count(*) from recruiting.applicant_summaries) + (select count(*) from recruiting.message_translations) = 0);
-select pg_temp.as_user('22222222-2222-2222-2222-222222222222', 'aal1');
-select pg_temp.check('hr at aal1: sees no applicant summaries', (select count(*) from recruiting.applicant_summaries) = 0);
 select pg_temp.as_user(null);
 savepoint sp;
 do $$ begin
@@ -1094,8 +1078,6 @@ select pg_temp.as_user('33333333-3333-3333-3333-333333333333');
 select pg_temp.check('manager: sees no scan-read usage', (select count(*) from recruiting.scan_reads) = 0);
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
 select pg_temp.check('no profile: sees no scan-read usage', (select count(*) from recruiting.scan_reads) = 0);
-select pg_temp.as_user('11111111-1111-1111-1111-111111111111', 'aal1');
-select pg_temp.check('admin at aal1: sees no scan-read usage', (select count(*) from recruiting.scan_reads) = 0);
 select pg_temp.as_user(null);
 savepoint sp4;
 do $$ begin
@@ -1139,8 +1121,6 @@ select pg_temp.check('suggestions: nothing about other positions is in the manag
   not exists (select 1 from information_schema.columns where table_schema = 'recruiting' and table_name = 'applications_for_managers' and column_name in ('other_positions', 'catalog_size')));
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
 select pg_temp.check('suggestions: no profile sees none', (select count(*) from recruiting.position_suggestions) = 0);
-select pg_temp.as_user('22222222-2222-2222-2222-222222222222', 'aal1');
-select pg_temp.check('suggestions: hr at aal1 sees none', (select count(*) from recruiting.position_suggestions) = 0);
 select pg_temp.check('suggestions: the view is read-only and closed to anon; the posting text is not editable',
   not has_table_privilege('anon', 'recruiting.position_suggestions', 'select')
   and not has_table_privilege('authenticated', 'recruiting.position_suggestions', 'insert')
@@ -1269,8 +1249,8 @@ insert into recruiting.careers_sync_runs (trigger, ok, pages_listed) values ('sc
 select pg_temp.check('careers: anon has no table privilege on pages or runs',
   not has_table_privilege('anon', 'recruiting.careers_pages', 'select') and not has_table_privilege('anon', 'recruiting.careers_sync_runs', 'select'));
 
-select pg_temp.as_user('11111111-1111-1111-1111-111111111111', 'aal1');
-select pg_temp.check('careers: a password-only session reads nothing', (select count(*) from recruiting.careers_pages) = 0 and (select count(*) from recruiting.careers_sync_runs) = 0);
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+select pg_temp.check('careers: a login with no profile reads nothing', (select count(*) from recruiting.careers_pages) = 0 and (select count(*) from recruiting.careers_sync_runs) = 0);
 reset role;
 
 select pg_temp.as_user('33333333-3333-3333-3333-333333333333');
@@ -1468,8 +1448,6 @@ select pg_temp.as_user('33333333-3333-3333-3333-333333333333');
 select pg_temp.check('hardening: retention_backlog is null for a manager', recruiting.retention_backlog() is null);
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
 select pg_temp.check('hardening: no profile, no names', (select count(*) from recruiting.profile_names) = 0);
-select pg_temp.as_user('22222222-2222-2222-2222-222222222222', 'aal1');
-select pg_temp.check('hardening: aal1 hr reads no names', (select count(*) from recruiting.profile_names) = 0);
 rollback;
 
 -- The service role and the SQL Editor (no request claims) are not held back by the guard.
@@ -1858,8 +1836,8 @@ reset role;
 select pg_temp.as_user('33333333-3333-3333-3333-333333333333');
 select pg_temp.check('jotform check: manager reads no runs', (select count(*) from recruiting.jotform_check_runs) = 0);
 reset role;
-select pg_temp.as_user('11111111-1111-1111-1111-111111111111', 'aal1');
-select pg_temp.check('jotform check: a password-only session reads no runs', (select count(*) from recruiting.jotform_check_runs) = 0);
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+select pg_temp.check('jotform check: a login with no profile reads no runs', (select count(*) from recruiting.jotform_check_runs) = 0);
 reset role;
 select pg_temp.check('jotform check: anon has no privilege; app users cannot write runs',
   not has_table_privilege('anon', 'recruiting.jotform_check_runs', 'select')
@@ -1925,8 +1903,8 @@ reset role;
 select pg_temp.as_user('33333333-3333-3333-3333-333333333333');
 select pg_temp.check('notes: manager reads none', (select count(*) from recruiting.application_notes) = 0);
 reset role;
-select pg_temp.as_user('22222222-2222-2222-2222-222222222222', 'aal1');
-select pg_temp.check('notes: a password-only session reads none', (select count(*) from recruiting.application_notes) = 0);
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+select pg_temp.check('notes: a login with no profile reads none', (select count(*) from recruiting.application_notes) = 0);
 reset role;
 select set_config('request.jwt.claims', '', true);
 insert into recruiting.profiles (user_id, role, name) values ('44444444-4444-4444-4444-444444444444', 'advertiser', 'Ad Person');
@@ -2232,4 +2210,45 @@ select pg_temp.check('ranges: anon cannot call the functions',
   not has_function_privilege('anon', 'recruiting.report_time_in_stage_between(date, date)', 'execute')
   and not has_function_privilege('anon', 'recruiting.report_cost_by_channel_between(date, date)', 'execute')
   and not has_function_privilege('anon', 'recruiting.report_offer_acceptance_between(date, date)', 'execute'));
+rollback;
+
+-- ----- Employee numbers on profiles (migration 20261210000100) ---------------------------------
+-- Invented numbers only.
+begin;
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+update recruiting.profiles set employee_id = '90001' where user_id = '22222222-2222-2222-2222-222222222222';
+select pg_temp.check('employee: admin can set an employee number', (select employee_id from recruiting.profiles where user_id = '22222222-2222-2222-2222-222222222222') = '90001');
+update recruiting.profiles set employee_id = '90002' where user_id = '22222222-2222-2222-2222-222222222222';
+select pg_temp.check('employee: admin can change it', (select employee_id from recruiting.profiles where user_id = '22222222-2222-2222-2222-222222222222') = '90002');
+savepoint sp;
+do $$ begin
+  update recruiting.profiles set employee_id = '90002' where user_id = '33333333-3333-3333-3333-333333333333';
+  raise notice 'UNEXPECTED: two profiles share an employee number';
+exception when unique_violation then
+  raise notice 'expected: %', sqlerrm;
+end $$;
+rollback to sp;
+savepoint sp2;
+do $$ begin
+  update recruiting.profiles set employee_id = 'E-90003' where user_id = '33333333-3333-3333-3333-333333333333';
+  raise notice 'UNEXPECTED: a non-digit employee number was stored';
+exception when check_violation then
+  raise notice 'expected: %', sqlerrm;
+end $$;
+rollback to sp2;
+select pg_temp.check('employee: unique and digits only (above)', (select count(*) from recruiting.profiles where employee_id is not null) = 1);
+update recruiting.profiles set employee_id = null where user_id = '33333333-3333-3333-3333-333333333333';
+select pg_temp.check('employee: several profiles may have none', (select count(*) from recruiting.profiles where employee_id is null) = 2);
+select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
+select pg_temp.check('employee: hr reads their own number', (select employee_id from recruiting.profiles) = '90002');
+update recruiting.profiles set employee_id = '90009' where user_id = '22222222-2222-2222-2222-222222222222';
+select pg_temp.check('employee: hr cannot change their own number', (select employee_id from recruiting.profiles) = '90002');
+select pg_temp.as_user('33333333-3333-3333-3333-333333333333');
+select pg_temp.check('employee: manager does not read anyone else''s number',
+  (select count(*) from recruiting.profiles where employee_id is not null) = 0);
+update recruiting.profiles set employee_id = '90010';
+reset role;
+select pg_temp.check('employee: manager cannot set one', (select count(*) from recruiting.profiles where employee_id = '90010') = 0);
+select pg_temp.check('employee: not in profile_names',
+  (select count(*) from information_schema.columns where table_schema = 'recruiting' and table_name = 'profile_names' and column_name = 'employee_id') = 0);
 rollback;
