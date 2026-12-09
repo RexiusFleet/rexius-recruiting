@@ -41,9 +41,9 @@
 //   checked through recruiting.current_role() like every table policy. The gateway's JWT check is
 //   off (`verify_jwt = false`) as for the other tracker functions; the function checks itself.
 //   {action: "list"}
-//   {action: "invite", email, name, role, redirect_to, delivery?: "email" | "link" | "password", mfa_required?}
+//   {action: "invite", email, name, role, redirect_to, delivery?: "email" | "link" | "password", mfa_required?, employee_id?}
 //   {action: "invite_link", user_id, redirect_to}
-//   {action: "update", user_id, name?, role?, mfa_required?}
+//   {action: "update", user_id, name?, role?, mfa_required?, employee_id?}   employee_id: digits, or null to clear
 //   {action: "temp_password", user_id}
 //   {action: "change_password", password}   any signed-in tracker user with a temporary password
 //   {action: "resend", user_id, redirect_to}
@@ -128,15 +128,17 @@ function fail(where: string, err: { message?: string } | null | undefined): neve
   const msg = err?.message ?? "unknown error";
   console.error(`[${FUNCTION}] ${where}: ${msg}`);
   if (/at least one admin/i.test(msg)) throw new Refused(409, "The tracker must keep at least one admin. Make someone else an admin first.");
+  if (/profiles_employee_id_key/.test(msg)) throw new Refused(409, "That employee number already belongs to another tracker user.");
+  if (/profiles_employee_id_digits/.test(msg)) throw new Refused(400, "The employee number must be digits only (at most 12).");
   throw new Refused(500, `${where}: ${msg}`);
 }
 
 interface Profile {
   user_id: string; role: Role; name: string; location: string | null; created_at: string;
   mfa_required: boolean; must_change_password: boolean; temp_password_expires_at: string | null;
-  login_made_by_tracker: boolean;
+  login_made_by_tracker: boolean; employee_id: string | null;
 }
-const PROFILE_COLS = "user_id, role, name, location, created_at, mfa_required, must_change_password, temp_password_expires_at, login_made_by_tracker";
+const PROFILE_COLS = "user_id, role, name, location, created_at, mfa_required, must_change_password, temp_password_expires_at, login_made_by_tracker, employee_id";
 const NOT_OUR_LOGIN = "This login was not made by the tracker (they had it for another Rexius app first), so the tracker will not change how it signs in. They use the password they already have and reset it where they got it.";
 const TEMP_PASSWORD_DAYS = 7;
 
@@ -200,6 +202,7 @@ async function describe(admin: SupabaseClient, p: Profile, selfId: string): Prom
     must_change_password: p.must_change_password,
     temp_password_expires_at: p.temp_password_expires_at,
     login_made_by_tracker: p.login_made_by_tracker,
+    employee_id: p.employee_id,
     is_self: p.user_id === selfId,
   };
 }
@@ -209,6 +212,28 @@ async function list(admin: SupabaseClient, selfId: string): Promise<Json> {
   if (r.error) fail("read the users", r.error);
   const users = await Promise.all((r.data as Profile[]).map((p) => describe(admin, p, selfId)));
   return { users };
+}
+
+/**
+ * An employee number from the page (2026-12-10, migration 20261210000100): undefined when not
+ * sent, null when cleared, otherwise digits only (spaces dropped). The column's check constraint
+ * and unique index say the same; checking here first gives the admin a plain message.
+ */
+function employeeIdOf(v: unknown): string | null | undefined {
+  if (v === undefined) return undefined;
+  if (v === null) return null;
+  if (typeof v !== "string" && typeof v !== "number") throw new Refused(400, "The employee number must be digits.");
+  const t = String(v).replace(/\s+/g, "");
+  if (!t) return null;
+  if (!/^[0-9]{1,12}$/.test(t)) throw new Refused(400, "The employee number must be digits only (at most 12).");
+  return t;
+}
+async function employeeIdFree(admin: SupabaseClient, employeeId: string, exceptUserId: string | null): Promise<void> {
+  let q = admin.schema("recruiting").from("profiles").select("user_id, name").eq("employee_id", employeeId);
+  if (exceptUserId) q = q.neq("user_id", exceptUserId);
+  const r = await q.maybeSingle();
+  if (r.error) fail("check the employee number", r.error);
+  if (r.data) throw new Refused(409, `Employee number ${employeeId} already belongs to ${r.data.name}.`);
 }
 
 async function invite(admin: SupabaseClient, body: Json, selfId: string): Promise<Json> {
@@ -222,6 +247,8 @@ async function invite(admin: SupabaseClient, body: Json, selfId: string): Promis
   const byLink = body.delivery === "link";
   const byPassword = body.delivery === "password";
   const mfaRequired = body.mfa_required !== false;
+  const employeeId = employeeIdOf(body.employee_id) ?? null;
+  if (employeeId) await employeeIdFree(admin, employeeId, null);
 
   const existing = await findLoginByEmail(admin, email);
   if (existing) {
@@ -265,7 +292,7 @@ async function invite(admin: SupabaseClient, body: Json, selfId: string): Promis
   const ins = await admin.schema("recruiting").from("profiles").insert({
     user_id: userId, role, name, mfa_required: mfaRequired,
     must_change_password: !!password, temp_password_expires_at: password ? tempExpiry() : null,
-    login_made_by_tracker: !existing,
+    login_made_by_tracker: !existing, employee_id: employeeId,
   });
   if (ins.error) {
     // Do not leave a fresh login behind without a profile; an existing one is not ours to delete.
@@ -295,6 +322,11 @@ async function update(admin: SupabaseClient, body: Json, selfId: string): Promis
   if (body.mfa_required !== undefined) {
     if (typeof body.mfa_required !== "boolean") throw new Refused(400, "mfa_required must be true or false.");
     patch.mfa_required = body.mfa_required;
+  }
+  const employeeId = employeeIdOf(body.employee_id);
+  if (employeeId !== undefined) {
+    if (employeeId) await employeeIdFree(admin, employeeId, p.user_id);
+    patch.employee_id = employeeId;
   }
   if (!Object.keys(patch).length) throw new Refused(400, "Nothing to change.");
   const r = await admin.schema("recruiting").from("profiles").update(patch).eq("user_id", p.user_id);

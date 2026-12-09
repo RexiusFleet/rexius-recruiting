@@ -6,6 +6,8 @@
  * (migration 20261115000100), so neither this page nor the SQL Editor can lock everyone out.
  * Only tracker users are listed: the Supabase project is shared with another app, and its other
  * logins are never shown or touched here.
+ * Employee numbers (2026-12-10): a column and an Add user field; the company-app sign-in will
+ * match people by them. Set through recruiting-users like the rest.
  */
 (function () {
   "use strict";
@@ -84,6 +86,14 @@
       tdName.appendChild(nameBtn); tr.appendChild(tdName);
 
       tr.appendChild(el("td", null, u.email || "—"));
+
+      // Employee number (2026-12-10): the company-app sign-in will match people by it.
+      var tdEmp = el("td");
+      var empBtn = el("button", "linkish", u.employee_id || "Add"); empBtn.type = "button";
+      empBtn.title = u.employee_id ? "Change the employee number" : "Add the employee number";
+      empBtn.setAttribute("aria-label", (u.employee_id ? "Employee number " + u.employee_id + ", change" : "Add employee number") + " for " + u.name);
+      empBtn.addEventListener("click", function () { changeEmployee(u); });
+      tdEmp.appendChild(empBtn); tr.appendChild(tdEmp);
 
       // Role: inline select, like the stage select on the applications list.
       var tdRole = el("td");
@@ -181,6 +191,17 @@
     replace(r.data.user);
     if (u.is_self) { var me = RR.state().profile; if (me) { me.name = name; $("who").textContent = name + " · " + me.role; } }
   }
+  async function changeEmployee(u) {
+    var v = prompt("Employee number for " + u.name + " (digits only; leave empty to clear):", u.employee_id || "");
+    if (v == null) return;
+    v = v.replace(/\s+/g, "");
+    if (v === (u.employee_id || "")) return;
+    if (v && !/^[0-9]{1,12}$/.test(v)) { RR.notice("The employee number must be digits only (at most 12)."); return; }
+    var r = await invoke({ action: "update", user_id: u.user_id, employee_id: v || null });
+    if (r.error) { RR.notice("Could not save the employee number: " + r.error); return; }
+    RR.clearNotice();
+    replace(r.data.user);
+  }
   async function resend(u) {
     var r = await invoke({ action: "resend", user_id: u.user_id, redirect_to: pageUrl() });
     if (r.error) { RR.notice("Could not re-send the invite: " + r.error); return; }
@@ -213,7 +234,7 @@
   // ---------- Invite ----------
   function openInvite() {
     $("inviteError").textContent = "";
-    $("inviteEmail").value = ""; $("inviteName").value = ""; $("inviteRole").value = "hr";
+    $("inviteEmail").value = ""; $("inviteName").value = ""; $("inviteEmployee").value = ""; $("inviteRole").value = "hr";
     $("inviteSave").disabled = false;
     var d = document.querySelector('input[name="inviteDelivery"][value="password"]'); if (d) d.checked = true;
     $("inviteEmailChoice").hidden = !EMAIL; $("inviteMfa").checked = true;
@@ -224,12 +245,14 @@
   async function sendInvite(ev) {
     ev.preventDefault();
     var email = $("inviteEmail").value.trim(), name = $("inviteName").value.trim(), role = $("inviteRole").value;
+    var employee = $("inviteEmployee").value.replace(/\s+/g, "");
     $("inviteError").textContent = "";
     if (!email || !name) { $("inviteError").textContent = "Enter an email and a name."; return; }
+    if (employee && !/^[0-9]{1,12}$/.test(employee)) { $("inviteError").textContent = "The employee number must be digits only (at most 12)."; return; }
     if (!/@rexius\.com$/i.test(email) && !confirm(email + " is not a rexius.com address. Invite them anyway?")) return;
     $("inviteSave").disabled = true;
     var delivery = (document.querySelector('input[name="inviteDelivery"]:checked') || {}).value || "password";
-    var r = await invoke({ action: "invite", email: email, name: name, role: role, redirect_to: pageUrl(), delivery: delivery, mfa_required: $("inviteMfa").checked });
+    var r = await invoke({ action: "invite", email: email, name: name, role: role, redirect_to: pageUrl(), delivery: delivery, mfa_required: $("inviteMfa").checked, employee_id: employee || null });
     $("inviteSave").disabled = false;
     if (r.error) { $("inviteError").textContent = r.error; return; }
     closeInvite();
