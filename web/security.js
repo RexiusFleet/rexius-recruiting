@@ -20,6 +20,10 @@
   });
 
   async function show() {
+    if (RR.externalAuth && RR.externalAuth()) {
+      RR.go("#/applications");
+      RR.notice("Sign in with your Recruiter password to manage authenticators."); return;
+    }
     RR.setHeader("Security", loaded ? metaLine() : "Loading…");
     await load();
     render();
@@ -62,6 +66,7 @@
   // Two steps in one form: name the device (the name is fixed at enrolment; Supabase has no
   // rename), then scan the QR code and enter the first code it shows.
   async function openAdd() {
+    if (RR.externalAuth && RR.externalAuth()) return;
     $("secError").textContent = ""; $("secCode").value = ""; $("secName").value = ""; $("secName").readOnly = false;
     $("secQr").hidden = true; $("secQr").removeAttribute("src"); $("secSecret").textContent = "…";
     $("secStep2").hidden = true; $("secSave").textContent = "Show QR code"; $("secSave").disabled = false;
@@ -72,11 +77,13 @@
     $("secName").focus();
   }
   async function cancelAdd() {
+    if (RR.externalAuth && RR.externalAuth()) return;
     $("secModal").hidden = true;
     if (pendingId) { var id = pendingId; pendingId = null; await sb.auth.mfa.unenroll({ factorId: id }); }
     await load(); render();
   }
   async function finishAdd(ev) {
+    if (RR.externalAuth && RR.externalAuth()) return;
     ev.preventDefault();
     $("secError").textContent = "";
     var name = $("secName").value.trim();
@@ -108,6 +115,7 @@
 
   // ---------- Remove ----------
   async function remove(f) {
+    if (RR.externalAuth && RR.externalAuth()) return;
     if (verified().length < 2) return;
     if (!confirm("Remove \"" + (f.friendly_name || "this authenticator") + "\"? Codes from that device will stop working at sign-in.")) return;
     var r = await sb.auth.mfa.unenroll({ factorId: f.id });
