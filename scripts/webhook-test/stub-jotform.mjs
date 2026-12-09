@@ -9,11 +9,16 @@
 //
 // Routes (any APIKEY is accepted, the way a dummy key would be):
 //   GET /submission/<id>     -> { responseCode: 200, content: { id, form_id, created_at, status, answers } }
-//                               <id> 6990000000000000001 is the sample; anything else is 404
+//                               <id> 6990000000000000001 is the sample and …0002 the second
+//                               invented one; anything else is 404
 //   GET /form/<id>/submissions -> for the English form, the sample plus a second invented
 //                               submission (6990000000000000002, "Test Missed"), both dated
 //                               an hour ago in US Eastern time, newest first; other forms list
 //                               none. For the hourly Jotform check (recruiting-jotform-check).
+//   DELETE /submission/<id>  -> for the two invented submissions: 200, and from then on the
+//                               submission reads status "DELETED" (Jotform's Trash) until the
+//                               stub restarts. For recruiting-jotform-delete. STUB_READONLY=1
+//                               answers 401 instead, the way a read-only key is refused.
 //   GET /uploads/resume.pdf  -> a one-page PDF
 //   GET /form/<id>/questions -> the form's questions from reference/jotform-forms.json in the
 //                               API's shape (options as "A|B|C"), for recruiting-form-dropdowns.
@@ -93,16 +98,27 @@ const PDF = Buffer.from(
   "0000000009 00000 n \n0000000052 00000 n \n0000000101 00000 n \ntrailer<</Size 4/Root 1 0 R>>\nstartxref\n160\n%%EOF\n",
 );
 
+// Submissions deleted through the stub: Jotform keeps them in its Trash with status "DELETED".
+const trashed = new Set();
+const statusOf = (id) => (trashed.has(id) ? "DELETED" : "ACTIVE");
+
 const server = createServer((req, res) => {
   const base = `http://${req.headers.host}`;
   const path = new URL(req.url, base).pathname;
   console.log(`${req.method} ${path}`);
   const send = (status, body, type = "application/json") => { res.writeHead(status, { "content-type": type }); res.end(body); };
 
-  if (path === `/submission/${SUBMISSION_ID}`) {
+  const one = path.match(/^\/submission\/(\d+)$/);
+  if (one && req.method === "DELETE") {
+    if (process.env.STUB_READONLY) return send(401, JSON.stringify({ responseCode: 401, message: "You're not authorized to use (/submission-id) call!" }));
+    if (one[1] !== SUBMISSION_ID && one[1] !== MISSED_ID) return send(404, JSON.stringify({ responseCode: 404, message: `Submission(${one[1]}) not found` }));
+    trashed.add(one[1]);
+    return send(200, JSON.stringify({ responseCode: 200, message: "success", content: `Submission #${one[1]} deleted successfully.` }));
+  }
+  if (one && (one[1] === SUBMISSION_ID || one[1] === MISSED_ID)) {
     return send(200, JSON.stringify({
       responseCode: 200, message: "success",
-      content: { id: SUBMISSION_ID, form_id: FORM_ID, created_at: "2026-10-27 09:15:00", status: "ACTIVE", answers: sampleAnswers(base) },
+      content: { id: one[1], form_id: FORM_ID, created_at: "2026-10-27 09:15:00", status: statusOf(one[1]), answers: sampleAnswers(base) },
     }));
   }
   if (path.startsWith("/submission/")) {
@@ -111,9 +127,9 @@ const server = createServer((req, res) => {
   const formSubs = path.match(/^\/form\/(\d+)\/submissions$/);
   if (formSubs) {
     const content = formSubs[1] !== FORM_ID ? [] : [
-      { id: MISSED_ID, form_id: FORM_ID, created_at: easternHourAgo(50), status: "ACTIVE",
+      { id: MISSED_ID, form_id: FORM_ID, created_at: easternHourAgo(50), status: statusOf(MISSED_ID),
         answers: { ...sampleAnswers(base), 9: { name: "fullName", type: "control_fullname", answer: { first: "Test", middle: "", last: "Missed" } }, 22: { name: "email", type: "control_email", answer: "test.missed@example.com" } } },
-      { id: SUBMISSION_ID, form_id: FORM_ID, created_at: easternHourAgo(60), status: "ACTIVE", answers: sampleAnswers(base) },
+      { id: SUBMISSION_ID, form_id: FORM_ID, created_at: easternHourAgo(60), status: statusOf(SUBMISSION_ID), answers: sampleAnswers(base) },
     ];
     return send(200, JSON.stringify({ responseCode: 200, message: "success", content, resultSet: { offset: 0, limit: 100, count: content.length }, "limit-left": 9990 }));
   }

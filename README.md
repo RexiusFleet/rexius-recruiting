@@ -29,7 +29,9 @@ published to GitHub Pages at https://rexiusfleet.github.io/rexius-recruiting/ (s
 | `scripts/summary-test/stub-anthropic.mjs` | Stand-in for the Claude API so summaries and scan reads can be tested on the local stack with no key, no cost and no data leaving the machine (`npm run summary:stub`) | 9b |
 | `supabase/functions/recruiting-scan-read/` | Edge Function behind "Read the scan" in the Add application form: Claude reads a paper application's scan and the answer fills the form (step 17, "What reading the scan created") | scan read |
 | `supabase/functions/_shared/scan-read.mjs`, `scripts/scan-read/` | What a scan read may send and return (file checks, the prompt, the checks on Claude's answer) and its tests (`npm run scan-read:test`) | scan read |
-| `scripts/webhook-test/stub-jotform.mjs` | Stand-in for api.jotform.com (one made-up submission and resume) so the webhook can be tested on the local stack with no key and no real data (`npm run webhook:stub`) | 5 |
+| `supabase/functions/recruiting-jotform-delete/` | Edge Function behind "Also delete from Jotform" in the delete window: deletes the submission in Jotform, then the application in the tracker (step 18, "What deleting from Jotform created"). The only code that changes anything in Jotform | delete from Jotform |
+| `supabase/functions/_shared/jotform-delete.mjs`, `scripts/jotform-delete/` | The rules for removing one submission from Jotform (look first, never another form's, what counts as gone) and their tests (`npm run jotform-delete:test`) | delete from Jotform |
+| `scripts/webhook-test/stub-jotform.mjs` | Stand-in for api.jotform.com (made-up submissions and a resume; it also accepts a delete) so the webhook and the Jotform delete can be tested on the local stack with no key and no real data (`npm run webhook:stub`) | 5 |
 | `scripts/backfill/` | One-time import of existing Jotform submissions and their files (`npm run backfill`, `npm run backfill:test`); its own README explains options and rules | 4 |
 | `scripts/db-migrate.mjs` | The migration runner behind `npm run db:migrate`, `npm run db:status` and `npm run db:print` | 2 |
 | `scripts/make-admin.mjs`, `scripts/make-admin.sql` | Give an auth user the admin role (`npm run db:make-admin`, or paste the SQL) | 3 |
@@ -2828,6 +2830,78 @@ sent Claude none of the five and no contact detail; 455 policy checks pass, one 
 nothing in a manager's row carries those answers. **Not checked: the real Claude API with the
 56-field answer, and how well ticked boxes are read from a real scan.**
 
+## What deleting from Jotform created
+
+Migration `20261209000100_jotform_removal.sql`, the Edge Function `recruiting-jotform-delete`,
+the shared module `supabase/functions/_shared/jotform-delete.mjs` with its tests
+(`npm run jotform-delete:test`, 15 tests), and a delete window in `web/`. Asked for on
+2026-12-09: a way to clean up tests, duplicates and spam, from the tracker and, separately, from
+Jotform too.
+
+- **What was there already.** Since 2026-12-04 admins and HR can delete one application from the
+  **Delete** fold at the foot of the drawer ("HR may delete applications", above). The
+  submission stayed in Jotform and was never imported again. That is unchanged and is still what
+  happens unless the new box is ticked.
+- **The delete window.** The drawer's button and a new **Delete…** button, on the bar that
+  appears when applications are ticked in the list, open the same window. It lists what is about
+  to go (name, position, location, date, stage), says what goes with each one, and asks once. Up
+  to 50 applications at a time. It is for spam, tests and duplicates; the window says a real
+  applicant who was not picked goes to a stage instead, so the reports stay right.
+- **Also delete from Jotform.** When any of the listed applications came through Jotform the
+  window has a tick box, off every time the window opens. Ticked, the page sends those
+  applications to `recruiting-jotform-delete` (10 per request, at most 25), which for each one:
+  1. looks at the submission in Jotform (`GET /submission/{id}`). It must belong to the form the
+     tracker has it under, or it is left alone;
+  2. deletes it (`DELETE /submission/{id}`). Jotform moves a deleted submission to its Trash and
+     keeps it there for up to 30 days before removing it for good, so within that time it can be
+     restored in Jotform. One already in the Trash, or no longer in Jotform, counts as gone;
+  3. deletes the application from the tracker with the caller's own session, so row-level
+     security decides and the before-delete trigger records who did it and queues the files for
+     the daily purge; then stamps the deletion's row in `deleted_applications`
+     (`jotform_removed_at`, `jotform_removed_by`, `jotform_removal`: `deleted`,
+     `already_trashed` or `not_found`).
+
+  Jotform comes first. When Jotform refuses, nothing is deleted anywhere, the window stays open
+  on what is left and says why, and the box can be unticked to delete from the tracker only.
+  Paper applications in the same selection only leave the tracker.
+- **Who.** Admin and HR, the same people who may delete an application. The function checks the
+  role itself (two-factor session, `recruiting.current_role()`); a manager or advertiser gets 403.
+- **The one write to Jotform.** This function is the only code in the project that changes
+  anything in Jotform, and all it can do is delete a submission whose application staff are
+  deleting. It reads and returns ids and outcomes, never an applicant's answers, and logs only
+  counts. Two tests read the source for these rules.
+- **The Jotform key.** The other functions only read from Jotform, and a key with read access
+  cannot delete: Jotform answers 401, nothing is deleted, and the window says "the key the
+  tracker holds can read but not delete". The function uses the secret `JOTFORM_API_KEY_FULL`
+  when it is set and `JOTFORM_API_KEY` otherwise. So either the existing key already has full
+  access and nothing needs doing, or a second, full-access key is stored for this function
+  alone (step 18). Which kind the hosted key is cannot be seen from the code.
+- **Retention.** A deleted application's contact details go with the row, and its files with
+  the next daily purge, as before. Deleting from Jotform as well removes the last copy after
+  Jotform's 30 days, which is the point for spam. Section 5 of `CLAUDE.md` still says Jotform
+  keeps the original of everything else.
+- **What Jotform's documentation did not confirm.** The API reference page did not show the
+  delete call when it was read on 2026-12-09. The call is the one Jotform's own Python client
+  makes (`delete_submission`: `DELETE /submission/{id}`), and the 30 days in the Trash is what
+  Jotform's help pages say about deleting in Inbox and Tables. Jotform's API lists a trashed
+  submission with status `DELETED`, which the importer has always skipped, and answers 404 for a
+  submission that does not exist (checked with a read on 2026-12-09). **Look in Jotform's Trash
+  after the first real delete** to confirm it landed there.
+
+Checked on the local stack on 2026-12-09 with the stand-in for Jotform
+(`scripts/webhook-test/stub-jotform.mjs`, which now accepts a delete): four ticked applications
+with the box ticked left three deleted (one deleted in the stand-in first, one the stand-in no
+longer had, one from paper) and one kept because the stand-in had it under another form, with
+the reason shown; the deletion log carried `deleted`, `not_found` and no stamp for the paper
+one, each with who did it. With the stand-in refusing deletes (`STUB_READONLY=1`) nothing was
+deleted and the window said the key can only read. One application deleted from the drawer with
+the box ticked, and two from the list with it unticked (the stand-in was not asked). The
+function answered 401 without a session, 403 for a manager and for a login with no profile, and
+400 for a bad request. 459 policy checks pass, four of them new: nobody stamps the log from the
+browser, the function's stamp, the three known outcomes, and never on a paper application.
+**Not checked: the real Jotform API's answer to a delete, and whether the hosted key may
+delete.**
+
 ## Manual steps in Supabase (do these in order)
 
 You need: a terminal with Node 22 or newer (the Supabase CLI runs through `npx`; the
@@ -3008,6 +3082,7 @@ same statement with the role as a third value.
 | CLI access token | Step 3 | `supabase login`, or `SUPABASE_ACCESS_TOKEN` in your shell |
 | `JOTFORM_API_KEY` | Phase 4 (backfill) and 5 (webhook) | For the backfill: `.env` at the repo root (step 10). For the webhook: an Edge Function secret (step 14): Dashboard → **Edge Functions** → **Secrets**, or `npx supabase secrets set --env-file supabase/functions/.env` with the key in that gitignored file (an org Administrator; a Developer can view secrets but not create them) |
 | `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` | Phase 4 (backfill) | `.env` at the repo root. The service-role key is in **Project Settings** → **API Keys**; it bypasses RLS and never goes near the frontend |
+| `JOTFORM_API_KEY_FULL` | Deleting from Jotform (step 18), optional | An Edge Function secret, set like the webhook's `JOTFORM_API_KEY`. A Jotform key with full access, used only by `recruiting-jotform-delete`; without it that function uses `JOTFORM_API_KEY`, which then needs full access itself |
 | `JOTFORM_WEBHOOK_SECRET` | Phase 5 | Same as the webhook's `JOTFORM_API_KEY`. Any long random string you make up (`openssl rand -hex 32`); it goes on the webhook URL in Jotform and nowhere else |
 | `ANTHROPIC_API_KEY_RECRUITING` | Phase 9 | Same as the webhook's `JOTFORM_API_KEY` (set 2026-10-30). Created in the Claude Console (platform.claude.com) inside the `recruiting` workspace, which carries its own monthly spend cap; linked to a service account, not a person. The suffix says which app on the shared project owns it |
 | `MARKET_CHECK_SECRET` | Phase 9a (step 15) | Same as `JOTFORM_WEBHOOK_SECRET`: any long random string you make up. It is also stored in Supabase Vault as `recruiting_market_check_secret` (with the function URL as `recruiting_market_check_url`) so the daily job can send it; nowhere else |
@@ -3413,6 +3488,41 @@ presses Read the scan in the Add application form.
 **Test it locally** (no key, no cost): as for step 16, with `SCAN_READ_API_BASE` uncommented in
 `supabase/functions/.env`. Any PDF or image comes back as "Stub Applicant". Start the stub with
 `STUB_READ=sensitive`, `unreadable` or `partial` for the other answers.
+
+### 18. Turn on deleting from Jotform
+
+Deleting from the tracker alone needs nothing new. For the "Also delete from Jotform" box:
+
+1. **Apply the migration and deploy the function** (Developer is enough), before the `web/`
+   change is merged:
+
+   ```sh
+   npm run db:migrate
+   ```
+
+   ```sh
+   npx supabase functions deploy recruiting-jotform-delete --no-verify-jwt --project-ref hibjqcgitqtgmkurghlw
+   ```
+
+2. **Try it on a test submission.** Submit the English form once with made-up details, wait for
+   it to appear in the tracker, tick it, press **Delete…**, tick **Also delete it from Jotform**
+   and delete. Then look in Jotform (Inbox or Tables, **Trash**): the submission should be
+   there, restorable for 30 days.
+3. **Only if the window says the key can read but not delete:** the key the tracker holds has
+   read access. Either
+   - in Jotform, open your account's **Settings**, then **API**, and change that key's
+     permission from Read Access to Full Access (nothing to change in Supabase), or
+   - in the same place create a second key with Full Access and store it for this function
+     alone: Supabase Dashboard, **Edge Functions**, **Secrets**, add `JOTFORM_API_KEY_FULL` with
+     the key as its value. The other functions keep reading with the first key.
+
+   The key goes into Jotform's and Supabase's own pages only: never into chat, a file or a
+   commit. No redeploy is needed after adding a secret.
+
+**Test it locally** (no key, no real data): start the stand-in (`npm run webhook:stub`), serve
+the functions with `JOTFORM_API_BASE` pointing at it (`supabase/functions/.env.example`), and
+add an application whose `jotform_submission_id` is `6990000000000000001` on the English form.
+`STUB_READONLY=1` makes the stand-in refuse deletes the way a read-only key is refused.
 
 ## Two repos, one project
 
