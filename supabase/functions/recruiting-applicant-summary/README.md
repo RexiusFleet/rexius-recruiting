@@ -16,7 +16,7 @@ HR; change it and `SYSTEM_PROMPT` together. README.md "What Phase 9b created" ex
 and step 16 the setup.
 
 Deploy with the gateway's JWT check off, like the market check; the function checks its caller
-itself (admin or hr with a two-factor session):
+itself (admin or hr):
 
 ```sh
 npx supabase functions deploy recruiting-applicant-summary --no-verify-jwt

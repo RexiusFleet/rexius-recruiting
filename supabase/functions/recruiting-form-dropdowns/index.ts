@@ -10,16 +10,15 @@
 // to Jotform, and nothing about an applicant is involved.
 //
 // Request:  POST /functions/v1/recruiting-form-dropdowns   (no body)
-//   `Authorization: Bearer <the user's Supabase JWT>`. Any tracker user (admin, hr or manager)
-//   with a two-factor session, checked through recruiting.current_role() like every table
-//   policy, because every user sees the drift check. The gateway's JWT check is off
+//   `Authorization: Bearer <the user's Supabase JWT>`. Any tracker user, checked through
+//   recruiting.current_role() like every table policy, because every user sees the drift check. The gateway's JWT check is off
 //   (`verify_jwt = false`), as for the other tracker functions; the function checks itself.
 // Response: JSON, always.
 //   200 {checked_at, forms: [{jotform_form_id, label, language, dropdowns: {<location>: [option, ...]}}]}
 //       One entry per active form whose field_map.position maps locations to question IDs (the
 //       English and Spanish 2026 forms; the CAS form's position is free text and has none).
 //       Options are trimmed with a trailing "/" stripped (CLAUDE.md section 4), and "Any" left out.
-//   401 no or bad session, 403 no profile or no two-factor session, 405 not POST,
+//   401 no or bad session, 403 no tracker role, 405 not POST,
 //   502 Jotform did not answer for a form (the error names it), 503 not configured.
 //
 // Environment (Edge Function secrets, never in code or config):
@@ -113,7 +112,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
   if (!supabaseUrl || !anonKey) return json(503, { error: "function not configured (Supabase environment)" });
   if (!apiKey) return json(503, { error: "function not configured (JOTFORM_API_KEY)" });
 
-  // 1. Who is calling: any tracker user with a two-factor session.
+  // 1. Who is calling: any tracker user.
   const token = (req.headers.get("authorization") ?? "").replace(/^Bearer\s+/i, "").trim();
   if (!token) return json(401, { error: "sign in first" });
   const asUser = createClient(supabaseUrl, anonKey, { global: { headers: { Authorization: `Bearer ${token}` } }, auth: { persistSession: false } });
@@ -121,7 +120,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
   if (who.error || !who.data.user) return json(401, { error: "invalid session" });
   const role = await asUser.schema("recruiting").rpc("current_role");
   if (role.error) { console.error(`[${FUNCTION}] current_role: ${role.error.message}`); return json(500, { error: "could not check your role" }); }
-  if (!role.data) return json(403, { error: "no tracker access (or no two-factor session)" });
+  if (!role.data) return json(403, { error: "no tracker access" });
 
   // 2. The forms, read as the user (the same rows the page reads).
   const forms = await asUser.schema("recruiting").from("forms")

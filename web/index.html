@@ -46,7 +46,7 @@
 <section class="gate" id="acceptView" hidden>
   <form class="card" id="acceptForm">
     <h1>Welcome to Rexius Recruiter</h1>
-    <p class="meta">An admin has set up an account for you. Continue to choose your password and set up an authenticator app on your phone.</p>
+    <p class="meta">An admin has set up an account for you. Continue to choose your password.</p>
     <div class="err" id="acceptError" role="alert"></div>
     <button class="btn primary" id="acceptBtn" type="submit">Continue</button>
     <p class="meta"><button type="button" class="linkbtn" id="acceptSkip">I already have an account: sign in</button></p>
@@ -61,33 +61,6 @@
     <label>Repeat it <input type="password" id="setPassword2" name="confirm-password" autocomplete="new-password" minlength="10" required></label>
     <div class="err" id="setPasswordError" role="alert"></div>
     <button class="btn primary" id="setPasswordBtn" type="submit">Save password</button>
-  </form>
-</section>
-
-<!-- First sign-in: set up an authenticator app (TOTP) -->
-<section class="gate" id="mfaEnrollView" hidden>
-  <form class="card" id="mfaEnrollForm" autocomplete="off">
-    <h1>Set up two-factor sign-in</h1>
-    <p class="meta">Every Rexius Recruiter account needs an authenticator app (Google Authenticator, Microsoft Authenticator, 1Password, Authy or similar). Scan this code with the app, then enter the six-digit code it shows.</p>
-    <img class="qr" id="mfaQr" alt="QR code for the authenticator app" hidden>
-    <p class="meta">Cannot scan? Enter this key in the app by hand: <code id="mfaSecret"></code></p>
-    <label>Code from the app <input type="text" id="mfaEnrollCode" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required></label>
-    <div class="err" id="mfaEnrollError" role="alert"></div>
-    <button class="btn primary" id="mfaEnrollBtn" type="submit">Verify and finish</button>
-    <p class="meta"><button type="button" class="linkbtn" id="mfaEnrollSignOut">Sign out</button></p>
-  </form>
-</section>
-
-<!-- Every later sign-in: the six-digit code -->
-<section class="gate" id="mfaChallengeView" hidden>
-  <form class="card" id="mfaChallengeForm" autocomplete="off">
-    <h1>Enter your code</h1>
-    <p class="meta">Signed in as <b id="mfaChallengeEmail"></b>. Open your authenticator app and enter the six-digit code for Rexius Recruiter.</p>
-    <label id="mfaChallengeFactorWrap" hidden>Which authenticator <select id="mfaChallengeFactor"></select></label>
-    <label>Code from the app <input type="text" id="mfaChallengeCode" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required></label>
-    <div class="err" id="mfaChallengeError" role="alert"></div>
-    <button class="btn primary" id="mfaChallengeBtn" type="submit">Continue</button>
-    <p class="meta">Lost the app or a new phone? Ask an admin to reset your two-factor setup, then sign in again. Next time, add a second device on the Security page so a lost phone does not lock you out. <button type="button" class="linkbtn" id="mfaChallengeSignOut">Sign out</button></p>
   </form>
 </section>
 
@@ -134,7 +107,6 @@
     <a href="#/positions" data-page="positions">Positions</a>
     <a href="#/documents" data-page="documents">Documents</a>
     <a href="#/reports" data-page="reports" class="ads-staff-only">Reports</a>
-    <a href="#/security" data-page="security">Security</a>
     <a href="#/users" data-page="users" class="admin-only">Users</a>
   </nav>
 
@@ -303,33 +275,12 @@
     <div class="empty" id="docEmpty" hidden></div>
   </div>
 
-  <!-- Security: the signed-in user's own authenticators -->
-  <div class="page pad" id="page-security" hidden>
-    <div class="prose">
-      <h2>Your authenticators</h2>
-      <p class="meta">Every sign-in to Rexius Recruiter needs a six-digit code from an authenticator app. Add a second device (a work phone with Duo Mobile, a personal phone, a password manager) so a lost or replaced phone does not lock you out. Any device listed here can produce the code; pick it on the sign-in screen.</p>
-      <p class="meta">Duo Mobile holds these codes under "Add account" → "Use QR code"; its push approvals only work for services connected to Duo, which this app is not.</p>
-    </div>
-    <div class="toolbar">
-      <span class="grow"></span>
-      <button class="btn primary" id="secAddBtn" type="button">Add authenticator</button>
-    </div>
-    <div class="tablewrap">
-      <table id="secTable">
-        <thead><tr><th>Name</th><th>Added</th><th>Status</th><th></th></tr></thead>
-        <tbody id="secRows"></tbody>
-      </table>
-    </div>
-    <div class="empty" id="secEmpty" hidden></div>
-  </div>
-
   <!-- Users: admins invite, change and remove tracker users (web/users.js) -->
   <div class="page pad" id="page-users" hidden>
     <div class="prose">
       <h2>Who can use the tracker</h2>
       <p class="meta"><strong>Admin</strong>: everything, including every cost figure (ad spend, cost per applicant and hire, what Claude costs), pipeline stages and this page. <strong>HR</strong>: applications, notes, offers, summaries, positions, postings, documents, exports and the reports, and can delete spam or duplicate applications; no cost figures, stages or this page. <strong>Advertiser</strong>: runs the job ads: postings, ad spend, and the source, funnel and cost reports; reads applications like a manager, without notes or status changes. <strong>Manager</strong>: read only, and not given to anyone yet while Rexius decides who needs it. Sees applicants' contact details, position, availability, experience, resume and the downloadable application; never notes, offers, summaries or reports.</p>
       <p class="meta"><b>Add user</b> sets someone up with a role at once and shows you a temporary password to send them yourself; the tracker sends no email. At their first sign-in they must replace it with their own, and it stops working after seven days if they never do. <b>Temporary password</b> on a row makes a new one for someone who forgot theirs.</p>
-      <p class="meta"><b>Two-factor</b> says whether a person also needs a code from an authenticator app at every sign-in. Switching it off leaves their password as the only thing between the internet and applicant data, so keep it off only while testing and only for the people who need it.</p>
     </div>
     <div class="toolbar">
       <span class="grow"></span>
@@ -338,7 +289,7 @@
     </div>
     <div class="tablewrap">
       <table id="usersTable" hidden>
-        <thead><tr><th>Name</th><th>Email</th><th>Employee no.</th><th>Role</th><th>Status</th><th>Two-factor</th><th></th></tr></thead>
+        <thead><tr><th>Name</th><th>Email</th><th>Employee no.</th><th>Role</th><th>Status</th><th></th></tr></thead>
         <tbody id="usersRows"></tbody>
       </table>
     </div>
@@ -494,33 +445,6 @@
   </div>
 </div>
 
-<div class="modal" id="secModal" hidden role="dialog" aria-modal="true" aria-labelledby="secTitle">
-  <form class="card modal-card" id="secForm" autocomplete="off">
-    <div class="modal-head">
-      <div>
-        <h2 id="secTitle">Add an authenticator</h2>
-        <p class="meta">Name the device, then scan the code with the new app and enter the six-digit code it shows. Your other authenticators keep working.</p>
-      </div>
-      <button class="close" id="secClose" aria-label="Close" type="button">×</button>
-    </div>
-    <div class="form-grid">
-      <label class="span2">Name this device <input type="text" id="secName" maxlength="60" required placeholder="Work phone (Duo)"></label>
-    </div>
-    <div id="secStep2" hidden>
-      <img class="qr" id="secQr" alt="QR code for the authenticator app" hidden>
-      <p class="meta">Cannot scan? Enter this key in the app by hand: <code id="secSecret">…</code></p>
-      <div class="form-grid">
-        <label class="span2">Code from the app <input type="text" id="secCode" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code"></label>
-      </div>
-    </div>
-    <div class="err" id="secError" role="alert"></div>
-    <div class="modal-actions">
-      <button class="btn" id="secCancel" type="button">Cancel</button>
-      <button class="btn primary" id="secSave" type="submit">Show QR code</button>
-    </div>
-  </form>
-</div>
-
 <div class="modal" id="inviteModal" hidden role="dialog" aria-modal="true" aria-labelledby="inviteTitle">
   <form class="card modal-card" id="inviteForm" autocomplete="off">
     <div class="modal-head">
@@ -548,7 +472,6 @@
         <label><input type="radio" name="inviteDelivery" value="link"> Give me a one-time sign-in link to send them myself</label>
         <label id="inviteEmailChoice" hidden><input type="radio" name="inviteDelivery" value="email"> Email a link to them from the tracker</label>
       </fieldset>
-      <label class="span2 check"><input type="checkbox" id="inviteMfa" checked> Require an authenticator app (two-factor sign-in). Untick for a tester who should sign in with a password alone.</label>
     </div>
     <div class="err" id="inviteError" role="alert"></div>
     <div class="modal-actions">
@@ -587,7 +510,7 @@
 <script src="config.js"></script>
 <!-- Production project override: separate from the generated config.js. -->
 <script src="rexius-hosted-config.js?v=20261209-2"></script>
-<script src="app.js?v=20261209-2"></script>
+<script src="app.js?v=20261211-1"></script>
 <script src="summary.js"></script>
 <script src="contact-templates.js"></script>
 <script src="pdf-kit.js"></script>
@@ -597,7 +520,6 @@
 <script src="positions.js"></script>
 <script src="documents.js"></script>
 <script src="reports.js"></script>
-<script src="security.js?v=20261209-2"></script>
 <script src="users.js"></script>
 <script src="update-check.js"></script>
 </body>

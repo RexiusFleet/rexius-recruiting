@@ -15,8 +15,8 @@
 // sent. The rules for what comes back are in ../_shared/scan-read.mjs (npm run scan-read:test).
 //
 // Request:  POST /functions/v1/recruiting-scan-read
-//           Authorization: Bearer <the user's Supabase JWT>  (admin or hr with a two-factor
-//           (aal2) session, checked through recruiting.current_role() like every table policy)
+//           Authorization: Bearer <the user's Supabase JWT>  (admin or hr,
+//           checked through recruiting.current_role() like every table policy)
 //   {"files": [{"type": "application/pdf" | "image/jpeg" | "image/png" | "image/webp", "data": "<base64>"}]}
 //   At most 10 files and 20 MB together; an image at most 7 MB (the browser shrinks photos).
 // The gateway's JWT check is off (`verify_jwt = false`), as for the applicant summary; the
@@ -137,7 +137,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
   if (!supabaseUrl || !serviceKey || !anonKey) return refuse(503, { error: "function not configured (Supabase environment)" });
   if (!apiKey) return refuse(503, { error: "function not configured (ANTHROPIC_API_KEY_RECRUITING)" });
 
-  // 1. Who is calling: admin or hr with a two-factor session, nobody else. Checked before the
+  // 1. Who is calling: admin or hr, nobody else. Checked before the
   //    body is read into memory, so nobody else can make the function hold a large upload.
   const token = (req.headers.get("authorization") ?? "").replace(/^Bearer\s+/i, "").trim();
   if (!token) return refuse(401, { error: "sign in first" });

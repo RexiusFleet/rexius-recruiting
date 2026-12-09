@@ -26,8 +26,8 @@
 // Driver licence numbers, signatures and initials are never stored in the tracker at all.
 //
 // Request:  POST /functions/v1/recruiting-applicant-summary
-//           Authorization: Bearer <the user's Supabase JWT>  (admin or hr with a two-factor
-//           (aal2) session, checked through recruiting.current_role() like every table policy)
+//           Authorization: Bearer <the user's Supabase JWT>  (admin or hr,
+//           checked through recruiting.current_role() like every table policy)
 //   {"action": "summarize", "application_id": "<uuid>"}
 //   {"action": "translate", "application_id": "<uuid>", "direction": "en-es" | "es-en", "text": "..."}
 // The gateway's JWT check is off (`verify_jwt = false`), as for the market check; the function
@@ -135,7 +135,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
   if (!supabaseUrl || !serviceKey || !anonKey) return json(503, { error: "function not configured (Supabase environment)" });
   if (!apiKey) return json(503, { error: "function not configured (ANTHROPIC_API_KEY_RECRUITING)" });
 
-  // 1. Who is calling: admin or hr with a two-factor session, nobody else.
+  // 1. Who is calling: admin or hr, nobody else.
   const token = (req.headers.get("authorization") ?? "").replace(/^Bearer\s+/i, "").trim();
   if (!token) return json(401, { error: "sign in first" });
   const asUser = createClient(supabaseUrl, anonKey, { global: { headers: { Authorization: `Bearer ${token}` } }, auth: { persistSession: false } });
