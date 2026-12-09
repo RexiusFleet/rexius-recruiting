@@ -116,7 +116,9 @@ body:has(#appView:not([hidden]))::before { background: var(--band); }
 .notice .btn { border-color: currentColor; background: transparent; color: inherit; }
 
 .pipeline { padding: 12px 24px 14px; }
-.records-note { margin: -6px 0 0; padding: 0 24px 12px; }
+.records-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 22px; margin: -6px 0 0; padding: 0 24px 12px; }
+.records-row .hint { margin: 0; }
+.stage-pick .linkbtn:disabled { color: var(--mute); text-decoration: none; cursor: default; }
 .bar { display: flex; height: 12px; border-radius: var(--radius-pill); overflow: hidden; background: var(--line); margin-bottom: 8px; }
 .bar span { display: block; height: 100%; transition: width .25s ease; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -506,7 +508,7 @@ table.mini tr.market-different td { color: var(--faint); }
 
 @media (max-width: 860px) {
   .top { padding: 14px 16px; }
-  .notice, .pipeline, .records-note { margin-left: 16px; margin-right: 16px; padding-left: 0; padding-right: 0; }
+  .notice, .pipeline, .records-row { margin-left: 16px; margin-right: 16px; padding-left: 0; padding-right: 0; }
   .layout { grid-template-columns: 1fr; }
   .filters { display: none; border-right: 0; border-bottom: 1px solid var(--line); }
   .filters.open { display: block; }

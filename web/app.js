@@ -632,7 +632,7 @@
     filtersRestored = false; keptNote = false; keptSig = ""; sort = { key: "date", dir: "desc" }; $("sort").value = "date:desc";
     noteDrafts = {}; noteEdits = {}; contactDrafts = {};   // typing is never carried over to another sign-in
     fresh.base = fresh.statusBase = fresh.enteredBase = null; fresh.newCount = fresh.changedCount = 0; showFresh();
-    $("rows").innerHTML = ""; $("pipeline").innerHTML = ""; $("meta").textContent = "Loading…"; $("showArchived").checked = false; $("leadOnly").checked = false;
+    $("rows").innerHTML = ""; $("pipeline").innerHTML = ""; if ($("stagePick")) $("stagePick").hidden = true; $("meta").textContent = "Loading…"; $("showArchived").checked = false; $("leadOnly").checked = false;
     // The next sign-in may be a different role: every page drops what it cached.
     Object.keys(pages).forEach(function (n) { if (pages[n].reset) pages[n].reset(); });
   }
@@ -1422,9 +1422,19 @@
   }
 
   // ---------- Rendering ----------
+  // The stage boxes a click can pick right now: all of them, except Archived while it is tucked
+  // away ("Include archived" unticked). "Select all" picks these; "Clear all" picks none, which
+  // is the usual view (no stage picked shows every stage).
+  function pickableStages() { var hidden = archivedHidden(); return stages.filter(function (s) { return !(hidden && s.id === archiveId); }); }
   function renderPipeline() {
     var p = $("pipeline"); p.innerHTML = "";
+    var pick = $("stagePick");   // absent for a few minutes after a deploy, while an older page is still cached
+    if (pick) pick.hidden = !apps.length || !stages.length;
     if (!apps.length || !stages.length) return;
+    if (pick) {
+      $("stagesNone").disabled = !hasAny(filters.stages);
+      $("stagesAll").disabled = pickableStages().every(function (s) { return filters.stages[s.id]; });
+    }
     var counts = {}; stages.forEach(function (s) { counts[s.id] = 0; });
     var other = 0;
     apps.forEach(function (a) { if (counts.hasOwnProperty(a.stageId)) counts[a.stageId]++; else other++; });
@@ -3277,6 +3287,13 @@
   $("interviewOnly").addEventListener("change", function () { filters.interviewOnly = this.checked; shown = SHOW_STEP; render(); });
   $("showArchived").addEventListener("change", function () { setShowArchived(this.checked); render(); });
   $("sort").addEventListener("change", function () { var p = this.value.split(":"); sort = { key: p[0], dir: p[1] }; render(); });
+  if ($("stagePick")) {
+    $("stagesAll").addEventListener("click", function () {
+      pickableStages().forEach(function (s) { filters.stages[s.id] = true; });
+      shown = SHOW_STEP; render(); $("stagesNone").focus();
+    });
+    $("stagesNone").addEventListener("click", function () { filters.stages = {}; shown = SHOW_STEP; render(); $("stagesAll").focus(); });
+  }
   $("clearBtn").addEventListener("click", function () {
     filters = emptyFilters();
     $("q").value = ""; $("from").value = ""; $("to").value = ""; $("resumeOnly").checked = false; $("dupOnly").checked = false; $("leadOnly").checked = false; $("waitOnly").checked = false; $("followOnly").checked = false; $("noAnswerOnly").checked = false; $("interviewOnly").checked = false; $("showArchived").checked = false;

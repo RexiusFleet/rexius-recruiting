@@ -2263,6 +2263,34 @@ Checked on the local stack on 2026-12-04: the buttons and J/K stepped through fi
 applications in order with the ends disabled, J in the note box did nothing, a search that
 left the open application out hid the arrows, and the head fits a phone screen.
 
+## What Select all and Clear all for stages created
+
+`web/` only (2026-12-09, branch `claude/applications-stage-select-all`); nothing to apply or
+deploy. Asked for as a quicker way to refine the list beyond the usual view.
+
+Under the stage boxes of the pipeline strip, on the line that says where records start, there
+are two links: **Stages: Select all · Clear all**.
+
+- **How the boxes already worked.** With no stage picked the list shows every stage (Archived
+  aside): that is the usual view. Picking a box narrows the list to the picked stages. So
+  leaving out one or two stages meant picking all the others one at a time.
+- **Select all** picks every stage box, so the list shows the same rows as before and one click
+  on a box now leaves that stage out. It does not pick Archived while that box is tucked away
+  ("Include archived" unticked, and not listing good leads); with it showing, it is picked too.
+- **Clear all** unpicks every stage, which is the usual view again. It leaves every other
+  filter alone; **Clear filters** in the rail is still the one that resets everything.
+- Each link is greyed out when it would change nothing. The picks are remembered with the other
+  filters ("What remembering filters created", below), and every role sees the links.
+
+- For the few minutes after a deploy a browser can hold the earlier page with the new script:
+  the script then leaves the links out and the list works as before.
+
+Checked on 2026-12-09 with the seed data, on a copy of `web/` that talks to the local stack:
+Select all picked the eight stages and left Archived tucked; unpicking Applied left 2 of 5
+applications; Clear all brought back all 5; with Include archived ticked, Select all picked all
+nine; the picks came back after a reload; the line wraps on a phone-width screen; and with the
+earlier page the list and the stage boxes worked with no errors.
+
 ## What remembering filters created
 
 `web/` only (2026-12-04, branch `claude/applications-remember-filters`); nothing to apply or
