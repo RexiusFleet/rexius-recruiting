@@ -471,6 +471,7 @@
       </label>
       <fieldset class="span2 choice">
         <legend>How they get in the first time</legend>
+        <label><input type="radio" name="inviteDelivery" value="rexius"> No password: they sign in only through the Rexius app (needs their employee number)</label>
         <label><input type="radio" name="inviteDelivery" value="password" checked> Give me a temporary password to send them myself; they must change it at the first sign-in</label>
         <label><input type="radio" name="inviteDelivery" value="link"> Give me a one-time sign-in link to send them myself</label>
         <label id="inviteEmailChoice" hidden><input type="radio" name="inviteDelivery" value="email"> Email a link to them from the tracker</label>
@@ -513,7 +514,7 @@
 <script src="config.js"></script>
 <!-- Production project override: separate from the generated config.js. -->
 <script src="rexius-hosted-config.js?v=20261209-2"></script>
-<script src="app.js?v=20261210-rx"></script>
+<script src="app.js?v=20261212-stamp"></script>
 <script src="summary.js"></script>
 <script src="contact-templates.js"></script>
 <script src="pdf-kit.js"></script>

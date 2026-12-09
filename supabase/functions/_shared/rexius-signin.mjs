@@ -87,9 +87,10 @@ export async function exchangeCode(code, { endpoint = ENDPOINT, fetchImpl = fetc
  * The whole sign-in, with the database and auth calls passed in so tests can stand in for them:
  *   findProfile(employeeId) -> {user_id, role, must_change_password} | null
  *   loginOf(userId)         -> {email, app_metadata} | null
- *   magicLink(email)        -> a hashed token for verifyOtp({token_hash, type: "magiclink"}) | null
+ *   magicLink(email)        -> {hash, type} from generateLink (type: its verification_type), or null
  * Never creates a login or a profile. Returns {status, body, outcome}: every failure is REFUSAL;
- * `outcome` is what may be logged (no code, no token, no employee number).
+ * `outcome` is what may be logged: the reason and the employee number (not secret), never the
+ * code or the token.
  */
 export async function signIn(body, deps) {
   const refuse = (outcome) => ({ ...REFUSAL, outcome });
@@ -100,17 +101,21 @@ export async function signIn(body, deps) {
   if (!ex.ok) return refuse(ex.reason);
 
   const p = await deps.findProfile(ex.employeeId);
-  if (!p) return refuse("no_profile");
-  if (!ROLES.includes(p.role)) return refuse("no_role");
-  if (p.must_change_password) return refuse("temp_password");
+  const tag = (why) => refuse(`${why} (employee ${ex.employeeId})`);
+  if (!p) return tag("no_profile");
+  if (!ROLES.includes(p.role)) return tag("no_role");
+  if (p.must_change_password) return tag("temp_password");
 
   const login = await deps.loginOf(p.user_id);
   if (!login || typeof login.email !== "string" || !login.email) return refuse("no_email");
-  // Optional cross-check: a login that carries its employee number must carry this one.
-  const tagged = login.app_metadata && login.app_metadata.rexius_emp_id;
-  if (tagged !== undefined && tagged !== null && String(tagged) !== ex.employeeId) return refuse("emp_id_mismatch");
+  // The login must carry the same number, stamped by recruiting-users when an admin set it, so a
+  // number typed straight into the profiles table never lets anyone in. No stamp: refused.
+  const tagged = login.app_metadata ? login.app_metadata.rexius_emp_id : undefined;
+  if (tagged === undefined || tagged === null || tagged === "") return refuse("no_stamp");
+  if (String(tagged) !== ex.employeeId) return refuse("stamp_mismatch");
 
-  const tokenHash = await deps.magicLink(login.email);
-  if (!tokenHash) return refuse("no_link");
-  return { status: 200, body: { token_hash: tokenHash, type: "magiclink" }, outcome: `signed in (${p.role})` };
+  const link = await deps.magicLink(login.email);
+  if (!link || typeof link.hash !== "string" || !link.hash) return refuse("no_link");
+  const type = typeof link.type === "string" && link.type ? link.type : "magiclink";
+  return { status: 200, body: { token_hash: link.hash, type }, outcome: `signed in (${p.role}, employee ${ex.employeeId})` };
 }

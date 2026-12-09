@@ -92,7 +92,16 @@
       empBtn.title = u.employee_id ? "Change the employee number" : "Add the employee number";
       empBtn.setAttribute("aria-label", (u.employee_id ? "Employee number " + u.employee_id + ", change" : "Add employee number") + " for " + u.name);
       empBtn.addEventListener("click", function () { changeEmployee(u); });
-      tdEmp.appendChild(empBtn); tr.appendChild(tdEmp);
+      tdEmp.appendChild(empBtn);
+      // The Rexius sign-in needs the login to carry the same number (app_metadata.rexius_emp_id).
+      if (u.employee_id && u.login_employee_id !== u.employee_id) {
+        var chk = el("span", "tag warn", "Check");
+        chk.title = u.login_employee_id
+          ? "Their login carries employee number " + u.login_employee_id + ", not " + u.employee_id + ", so signing in through the Rexius app will not work. Save the right number again, or ask whoever manages the Apparel app."
+          : "Their login does not carry this number yet, so signing in through the Rexius app will not work. Click the number and save it again.";
+        tdEmp.appendChild(document.createTextNode(" ")); tdEmp.appendChild(chk);
+      }
+      tr.appendChild(tdEmp);
 
       // Role: inline select, like the stage select on the applications list.
       var tdRole = el("td");
@@ -170,7 +179,8 @@
     var v = prompt("Employee number for " + u.name + " (digits only; leave empty to clear):", u.employee_id || "");
     if (v == null) return;
     v = v.replace(/\s+/g, "");
-    if (v === (u.employee_id || "")) return;
+    // Saving the same number again is allowed while its login lacks the stamp ("Check").
+    if (v === (u.employee_id || "") && (!v || u.login_employee_id === v)) return;
     if (v && !/^[0-9]{1,12}$/.test(v)) { RR.notice("The employee number must be digits only (at most 12)."); return; }
     var r = await invoke({ action: "update", user_id: u.user_id, employee_id: v || null });
     if (r.error) { RR.notice("Could not save the employee number: " + r.error); return; }
@@ -217,9 +227,10 @@
     $("inviteError").textContent = "";
     if (!email || !name) { $("inviteError").textContent = "Enter an email and a name."; return; }
     if (employee && !/^[0-9]{1,12}$/.test(employee)) { $("inviteError").textContent = "The employee number must be digits only (at most 12)."; return; }
+    var delivery = (document.querySelector('input[name="inviteDelivery"]:checked') || {}).value || "password";
+    if (delivery === "rexius" && !employee) { $("inviteError").textContent = "Enter their employee number: without a password they can sign in only through the Rexius app."; return; }
     if (!/@rexius\.com$/i.test(email) && !confirm(email + " is not a rexius.com address. Invite them anyway?")) return;
     $("inviteSave").disabled = true;
-    var delivery = (document.querySelector('input[name="inviteDelivery"]:checked') || {}).value || "password";
     var r = await invoke({ action: "invite", email: email, name: name, role: role, redirect_to: pageUrl(), delivery: delivery, employee_id: employee || null });
     $("inviteSave").disabled = false;
     if (r.error) { $("inviteError").textContent = r.error; return; }
@@ -228,6 +239,7 @@
     render();
     if (r.data.password) { RR.clearNotice(); showSecret(r.data.user, r.data.password, "password"); return; }
     if (r.data.link) { RR.clearNotice(); showLink(r.data.user, r.data.link); return; }
+    if (delivery === "rexius") { RR.notice(name + " can now open Recruiter from the Rexius app" + (r.data.user.accepted && r.data.user.last_sign_in_at ? " (they also keep the login they already had)." : ".")); return; }
     RR.notice(r.data.emailed
       ? "Invite sent to " + email + ". The link opens this site; they choose a password."
       : email + " already had a login for another Rexius app, so they can sign in now with that password. The tracker does not change that login's password; if they have forgotten it, they reset it in the other app.");
