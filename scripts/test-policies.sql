@@ -2252,3 +2252,29 @@ select pg_temp.check('employee: manager cannot set one', (select count(*) from r
 select pg_temp.check('employee: not in profile_names',
   (select count(*) from information_schema.columns where table_schema = 'recruiting' and table_name = 'profile_names' and column_name = 'employee_id') = 0);
 rollback;
+
+-- ----- Employee-number stamp on logins (migration 20261212000100) ------------------------------
+-- Invented numbers only.
+begin;
+update auth.users set raw_app_meta_data = coalesce(raw_app_meta_data, '{}') || '{"rexius_emp_id":"90001"}'
+  where id = '22222222-2222-2222-2222-222222222222';
+set local role service_role;
+select pg_temp.check('stamp: service role finds the login by its stamp',
+  (select array_agg(x) from recruiting.auth_user_ids_by_employee('90001') x) = array['22222222-2222-2222-2222-222222222222'::uuid]);
+select pg_temp.check('stamp: an unknown or malformed number finds nothing',
+  (select count(*) from recruiting.auth_user_ids_by_employee('90099')) = 0
+  and (select count(*) from recruiting.auth_user_ids_by_employee('90001'' or 1=1')) = 0);
+reset role;
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+savepoint sp;
+do $$ begin
+  perform recruiting.auth_user_ids_by_employee('90001');
+  raise notice 'UNEXPECTED: an admin session ran auth_user_ids_by_employee';
+exception when insufficient_privilege then
+  raise notice 'expected: %', sqlerrm;
+end $$;
+rollback to sp;
+select pg_temp.check('stamp: signed-in users cannot run the lookup',
+  not has_function_privilege('authenticated', 'recruiting.auth_user_ids_by_employee(text)', 'execute')
+  and not has_function_privilege('anon', 'recruiting.auth_user_ids_by_employee(text)', 'execute'));
+rollback;

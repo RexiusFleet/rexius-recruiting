@@ -73,7 +73,7 @@
     if (!hash) return "Could not sign you in through the Rexius app. Sign in below.";
     // Whoever was signed in on this browser before gives way to the person the Rexius app sent.
     try { await sb.auth.signOut({ scope: "local" }); } catch (_) {}
-    var v = await sb.auth.verifyOtp({ token_hash: hash, type: "magiclink" });
+    var v = await sb.auth.verifyOtp({ token_hash: hash, type: (r.data && r.data.type) || "magiclink" });
     if (v.error || !v.data || !v.data.session) return "Could not sign you in through the Rexius app" + (v.error ? " (" + v.error.message + ")" : "") + ". Sign in below.";
     return null;
   }

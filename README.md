@@ -3130,6 +3130,47 @@ Then merge the pull request (that publishes `web/`), give each person's profile 
 number on the Users page, and open the tracker from the Rexius app. Tell the Rexius app's
 developer that the tracker now exchanges the code on its server.
 
+## What the employee-number stamps created
+
+Matching the Apparel app (2026-12-12, branch `claude/rexius-stamp`, migration
+`20261212000100_rexius_emp_stamp.sql`). The Rexius sign-in now needs two things to agree: the
+profile's `employee_id` and a stamp on the login itself, `app_metadata.rexius_emp_id`.
+
+- **The stamp is written only by `recruiting-users`** when an admin sets or changes an employee
+  number on the Users page. The Rexius sign-in refuses a login with no stamp, or with a stamp
+  that differs from the Rexius EmpID, with the same single refusal as every other failure. So a
+  number typed straight into `recruiting.profiles` never lets anyone in. The Apparel app writes
+  the same key on the same shared logins.
+- **One login per employee across both apps.** Adding someone with a number looks for (a) the
+  login carrying that number, else (b) the login with that email if it carries no stamp (it is
+  then stamped), else (c) makes a new login, email confirmed, already stamped. Refused: two
+  logins carry the number; (a) and (b) are different logins; (a) exists with another email and
+  (b) finds nothing; (b) carries another number. A stamp never moves between logins. A login the
+  tracker did not make keeps everything but the stamp, and its existing stamp is never changed.
+  Clearing a number leaves the stamp.
+- **Add user: "No password".** A new delivery choice for someone who signs in only through the
+  Rexius app (needs the employee number). Supabase gives such a login a random password nobody
+  knows.
+- **Check tag.** The Users page shows **Check** beside a number whose login does not carry the
+  same stamp; clicking the number and saving it again writes the stamp.
+- **`recruiting.auth_user_ids_by_employee(text)`** returns the logins carrying a stamp. Service
+  role only (the Apparel equivalent is `apparel.auth_user_ids_by_employee`).
+- **Backfill.** The migration stamps the logins of profiles that already have a number and no
+  stamp, unless another login carries that number. On the hosted project that is Andy's login,
+  the only profile with a number, so the stricter sign-in does not lock him out.
+- **Sign-in also** takes the verify type from `generateLink`'s `verification_type` (falling back
+  to `magiclink`), and may log the employee number (not secret), never the code or the token.
+
+Order, so nobody is locked out: apply the migration and check the stamp on Andy's login, deploy
+`recruiting-users`, then `recruiting-rexius-signin`, then merge (the page change only adds the
+Check tag, the No password choice and the verify type).
+
+```sh
+npm run db:migrate
+npx supabase functions deploy recruiting-users --no-verify-jwt --project-ref hibjqcgitqtgmkurghlw
+npx supabase functions deploy recruiting-rexius-signin --no-verify-jwt --project-ref hibjqcgitqtgmkurghlw
+```
+
 ## Manual steps in Supabase (do these in order)
 
 You need: a terminal with Node 22 or newer (the Supabase CLI runs through `npx`; the

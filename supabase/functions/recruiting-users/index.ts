@@ -45,9 +45,18 @@
 //   recruiting.current_role() like every table policy. The gateway's JWT check is
 //   off (`verify_jwt = false`) as for the other tracker functions; the function checks itself.
 //   {action: "list"}
-//   {action: "invite", email, name, role, redirect_to, delivery?: "email" | "link" | "password", employee_id?}
+//   {action: "invite", email, name, role, redirect_to, delivery?: "email" | "link" | "password" | "rexius", employee_id?}
+//      delivery "rexius" (needs employee_id): a new login with no password, for someone who signs in
+//      only through the Rexius company app.
 //   {action: "invite_link", user_id, redirect_to}
 //   {action: "update", user_id, name?, role?, employee_id?}   employee_id: digits, or null to clear
+//
+// Employee-number stamp (2026-12-10, ../_shared/employee-login.mjs): setting a number also writes
+// it to the login's app_metadata.rexius_emp_id, which the Rexius sign-in requires. Adding someone
+// with a number finds their login by that stamp first, then by email (one login per employee
+// across this app and the Apparel app). A stamp never moves between logins; clearing a number
+// leaves the stamp (it names the person; sign-in also needs the profile's number). `list` returns
+// each login's stamp as login_employee_id so the page can flag a mismatch.
 //   {action: "temp_password", user_id}
 //   {action: "change_password", password}   any signed-in tracker user with a temporary password
 //   {action: "resend", user_id, redirect_to}
@@ -64,6 +73,7 @@
 //                          http://localhost:3000/ and http://127.0.0.1:3000/ for local work.
 
 import { createClient, type SupabaseClient, type User } from "npm:@supabase/supabase-js@2.118.0";
+import { checkStampForExisting, pickLoginForNew, stampOf, withStamp } from "../_shared/employee-login.mjs";
 
 const FUNCTION = "recruiting-users";
 const ROLES = ["admin", "hr", "advertiser", "manager"] as const;
@@ -199,6 +209,7 @@ async function describe(admin: SupabaseClient, p: Profile, selfId: string): Prom
     temp_password_expires_at: p.temp_password_expires_at,
     login_made_by_tracker: p.login_made_by_tracker,
     employee_id: p.employee_id,
+    login_employee_id: stampOf(user),
     is_self: p.user_id === selfId,
   };
 }
@@ -232,6 +243,25 @@ async function employeeIdFree(admin: SupabaseClient, employeeId: string, exceptU
   if (r.data) throw new Refused(409, `Employee number ${employeeId} already belongs to ${r.data.name}.`);
 }
 
+/** The logins carrying an employee-number stamp (recruiting.auth_user_ids_by_employee). */
+async function loginsStamped(admin: SupabaseClient, emp: string): Promise<User[]> {
+  const r = await admin.schema("recruiting").rpc("auth_user_ids_by_employee", { emp });
+  if (r.error) fail("look up the employee number", r.error);
+  const ids = ((r.data ?? []) as unknown[]).map((x) => (typeof x === "string" ? x : String((x as Json).auth_user_ids_by_employee ?? x)));
+  const users: User[] = [];
+  for (const id of ids) {
+    const u = await admin.auth.admin.getUserById(id);
+    if (u.error || !u.data?.user) fail("read a login", u.error);
+    users.push(u.data.user);
+  }
+  return users;
+}
+/** Write the stamp, keeping every other app_metadata key. Nothing else on the login changes. */
+async function stamp(admin: SupabaseClient, user: User, emp: string): Promise<void> {
+  const r = await admin.auth.admin.updateUserById(user.id, { app_metadata: withStamp(user, emp) });
+  if (r.error) fail("stamp the employee number on the login", r.error);
+}
+
 async function invite(admin: SupabaseClient, body: Json, selfId: string): Promise<Json> {
   const email = cleanEmail(body.email);
   const name = str(body.name, 120);
@@ -242,10 +272,18 @@ async function invite(admin: SupabaseClient, body: Json, selfId: string): Promis
   const redirectTo = siteFor(body.redirect_to);
   const byLink = body.delivery === "link";
   const byPassword = body.delivery === "password";
+  const byRexius = body.delivery === "rexius";
   const employeeId = employeeIdOf(body.employee_id) ?? null;
+  if (byRexius && !employeeId) throw new Refused(400, "Enter their employee number: without a password they can sign in only through the Rexius app.");
   if (employeeId) await employeeIdFree(admin, employeeId, null);
 
   const existing = await findLoginByEmail(admin, email);
+  let needsStamp = false;
+  if (employeeId) {
+    const pick = pickLoginForNew(employeeId, email, await loginsStamped(admin, employeeId), existing);
+    if (pick.refuse) throw new Refused(409, pick.refuse);
+    needsStamp = !!pick.stamp || !!pick.create;
+  }
   if (existing) {
     const had = await admin.schema("recruiting").from("profiles").select("user_id").eq("user_id", existing.id).maybeSingle();
     if (had.error) fail("check the profile", had.error);
@@ -265,6 +303,11 @@ async function invite(admin: SupabaseClient, body: Json, selfId: string): Promis
     // invite (the tracker deletes its own unused logins on Remove). Setting a password on it, or
     // making a sign-in link for it, would hand that account to the admin.
     throw new Refused(409, `${email} has an invite from another Rexius app that they have not accepted yet. Ask them to accept it first, then add them here.`);
+  } else if (byRexius) {
+    // New: email confirmed, no password, created already stamped; they come in through the Rexius app.
+    const r = await admin.auth.admin.createUser({ email, email_confirm: true, app_metadata: { rexius_emp_id: employeeId } });
+    if (r.error || !r.data?.user) fail("make the login", r.error);
+    userId = r.data.user.id; needsStamp = false;
   } else if (byPassword) {
     // New: a login with a temporary password, no email.
     password = tempPassword();
@@ -293,7 +336,19 @@ async function invite(admin: SupabaseClient, body: Json, selfId: string): Promis
     if (!existing) await admin.auth.admin.deleteUser(userId);
     fail("save the profile", ins.error);
   }
-  console.log(`[${FUNCTION}] invite: ${role} added by ${selfId}${emailed ? ", email sent" : link ? ", link made" : password ? ", temporary password made" : ", existing login"}`);
+  if (employeeId && needsStamp) {
+    const u = await admin.auth.admin.getUserById(userId);
+    try {
+      if (u.error || !u.data?.user) fail("read the login", u.error);
+      await stamp(admin, u.data.user, employeeId);
+    } catch (e) {
+      // Leave nothing half done: no profile, and no fresh login, without the stamp.
+      await admin.schema("recruiting").from("profiles").delete().eq("user_id", userId);
+      if (!existing) await admin.auth.admin.deleteUser(userId);
+      throw e;
+    }
+  }
+  console.log(`[${FUNCTION}] invite: ${role} added by ${selfId}${emailed ? ", email sent" : link ? ", link made" : password ? ", temporary password made" : byRexius && !existing ? ", Rexius-only login" : ", existing login"}${employeeId ? `, employee ${employeeId}` : ""}`);
   return { user: await describe(admin, await profileOf(admin, userId), selfId), emailed, link, password, redirect_to: emailed || link ? redirectTo : null };
 }
 
@@ -314,13 +369,28 @@ async function update(admin: SupabaseClient, body: Json, selfId: string): Promis
     patch.role = body.role;
   }
   const employeeId = employeeIdOf(body.employee_id);
+  let login: User | null = null;
   if (employeeId !== undefined) {
-    if (employeeId) await employeeIdFree(admin, employeeId, p.user_id);
+    if (employeeId) {
+      await employeeIdFree(admin, employeeId, p.user_id);
+      const u = await admin.auth.admin.getUserById(p.user_id);
+      if (u.error || !u.data?.user) fail("read the login", u.error);
+      const check = checkStampForExisting(employeeId, u.data.user, await loginsStamped(admin, employeeId), p.login_made_by_tracker);
+      if (check.refuse) throw new Refused(409, check.refuse);
+      if (check.stamp) login = u.data.user;
+    }
     patch.employee_id = employeeId;
   }
   if (!Object.keys(patch).length) throw new Refused(400, "Nothing to change.");
   const r = await admin.schema("recruiting").from("profiles").update(patch).eq("user_id", p.user_id);
   if (r.error) fail("save the change", r.error);
+  if (login && employeeId) {
+    try { await stamp(admin, login, employeeId); }
+    catch (e) {
+      await admin.schema("recruiting").from("profiles").update({ employee_id: p.employee_id }).eq("user_id", p.user_id);
+      throw e;
+    }
+  }
   console.log(`[${FUNCTION}] update: ${Object.keys(patch).join(", ")} by ${selfId}`);
   return { user: await describe(admin, await profileOf(admin, p.user_id), selfId) };
 }

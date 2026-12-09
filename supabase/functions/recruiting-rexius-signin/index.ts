@@ -16,8 +16,10 @@
 //     "You don't have access to Rexius Recruiter." Nothing here creates a login or a profile.
 //   - A profile still holding an admin's temporary password is refused (current_role() gives it
 //     nothing until the password is changed); the person signs in with it once on the page.
-//   - A login without an email is refused, and a login whose app_metadata.rexius_emp_id is set
-//     must carry the same employee number.
+//   - A login without an email is refused, and the login must carry the same employee number in
+//     app_metadata.rexius_emp_id (stamped by recruiting-users when an admin sets the number; no
+//     stamp is refused too), so a number typed straight into profiles never lets anyone in.
+//   - The log may name the employee number (not secret); never the code or the token.
 //   - Password sign-in stays (admins keep it, as decided 2026-12-10).
 //   - Nothing from the Rexius reply is stored or logged: the token, the refresh code and the
 //     projectKey are dropped once the reply is read; the code is never logged. Only outcomes are.
@@ -25,7 +27,7 @@
 // Request:  POST /functions/v1/recruiting-rexius-signin   {"code": "<one-time code>"}
 //   No session needed (it runs before one exists): deploy with --no-verify-jwt.
 // Response: JSON.
-//   200 {token_hash, type: "magiclink"}
+//   200 {token_hash, type}   type: generateLink's verification_type (normally "magiclink")
 //   403 {error: "You don't have access to Rexius Recruiter."} for EVERY failure (no profile, no
 //       role, bad employee number, temporary password, no email, a login tagged with another
 //       employee number, Rexius refused or unreachable, bad code, an error here), so the answer
@@ -94,7 +96,8 @@ Deno.serve(async (req: Request): Promise<Response> => {
       magicLink: async (email: string) => {
         const l = await admin.auth.admin.generateLink({ type: "magiclink", email });
         if (l.error) throw new Error(`magic link: ${l.error.message}`);
-        return l.data?.properties?.hashed_token ?? null;
+        const props = l.data?.properties;
+        return props?.hashed_token ? { hash: props.hashed_token, type: props.verification_type ?? "magiclink" } : null;
       },
     });
     console.log(`[${FUNCTION}] ${r.outcome}`);
