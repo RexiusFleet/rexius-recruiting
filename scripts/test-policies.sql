@@ -2233,3 +2233,44 @@ select pg_temp.check('ranges: anon cannot call the functions',
   and not has_function_privilege('anon', 'recruiting.report_cost_by_channel_between(date, date)', 'execute')
   and not has_function_privilege('anon', 'recruiting.report_offer_acceptance_between(date, date)', 'execute'));
 rollback;
+
+-- ----- Employee numbers on profiles (migration 20261210000100) ---------------------------------
+-- Invented numbers only.
+begin;
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+update recruiting.profiles set employee_id = '90001' where user_id = '22222222-2222-2222-2222-222222222222';
+select pg_temp.check('employee: admin can set an employee number', (select employee_id from recruiting.profiles where user_id = '22222222-2222-2222-2222-222222222222') = '90001');
+update recruiting.profiles set employee_id = '90002' where user_id = '22222222-2222-2222-2222-222222222222';
+select pg_temp.check('employee: admin can change it', (select employee_id from recruiting.profiles where user_id = '22222222-2222-2222-2222-222222222222') = '90002');
+savepoint sp;
+do $$ begin
+  update recruiting.profiles set employee_id = '90002' where user_id = '33333333-3333-3333-3333-333333333333';
+  raise notice 'UNEXPECTED: two profiles share an employee number';
+exception when unique_violation then
+  raise notice 'expected: %', sqlerrm;
+end $$;
+rollback to sp;
+savepoint sp2;
+do $$ begin
+  update recruiting.profiles set employee_id = 'E-90003' where user_id = '33333333-3333-3333-3333-333333333333';
+  raise notice 'UNEXPECTED: a non-digit employee number was stored';
+exception when check_violation then
+  raise notice 'expected: %', sqlerrm;
+end $$;
+rollback to sp2;
+select pg_temp.check('employee: unique and digits only (above)', (select count(*) from recruiting.profiles where employee_id is not null) = 1);
+update recruiting.profiles set employee_id = null where user_id = '33333333-3333-3333-3333-333333333333';
+select pg_temp.check('employee: several profiles may have none', (select count(*) from recruiting.profiles where employee_id is null) = 2);
+select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
+select pg_temp.check('employee: hr reads their own number', (select employee_id from recruiting.profiles) = '90002');
+update recruiting.profiles set employee_id = '90009' where user_id = '22222222-2222-2222-2222-222222222222';
+select pg_temp.check('employee: hr cannot change their own number', (select employee_id from recruiting.profiles) = '90002');
+select pg_temp.as_user('33333333-3333-3333-3333-333333333333');
+select pg_temp.check('employee: manager does not read anyone else''s number',
+  (select count(*) from recruiting.profiles where employee_id is not null) = 0);
+update recruiting.profiles set employee_id = '90010';
+reset role;
+select pg_temp.check('employee: manager cannot set one', (select count(*) from recruiting.profiles where employee_id = '90010') = 0);
+select pg_temp.check('employee: not in profile_names',
+  (select count(*) from information_schema.columns where table_schema = 'recruiting' and table_name = 'profile_names' and column_name = 'employee_id') = 0);
+rollback;

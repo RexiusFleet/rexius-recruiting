@@ -2933,6 +2933,40 @@ again, three applications were deleted with the box ticked: gone from the tracke
 `deleted_applications` stamped `deleted` with the time and the same person as `deleted_by`, the
 three submission ids in `purged_submissions`, and gone from Jotform for good (above).
 
+## What the employee numbers created
+
+The first step of moving sign-in into the Rexius company app (2026-12-10, branch
+`claude/employee-number`, migration `20261210000100_profile_employee_id.sql`). People will sign
+in to the company app with their employee number, and the tracker will find their role by it.
+How the tracker checks the company app's token is not decided yet, so nothing about sign-in,
+`current_role()` or two-factor changes here.
+
+- **`profiles.employee_id`.** Text, digits only (1 to 12, a check constraint), unique where set
+  (a partial unique index), empty until an admin enters it. Admins set and change it; every
+  other user reads their own row only and has no update policy, so cannot change it. It is not
+  in the view `profile_names`, which every role reads.
+- **Users page.** An **Employee no.** column: click the number (or **Add**) to set, change or
+  clear it. **Add user** has an optional Employee number field. Spaces are dropped; anything but
+  digits is refused, and a number another tracker user already has is refused with their name.
+  Both go through `recruiting-users` (`invite` and `update` accept `employee_id`; `list` returns
+  it).
+- **Shared project.** The column lives in schema `recruiting` only. `auth.users` is shared with
+  the Apparel app, which may keep employee numbers in its own profiles; nothing here touches
+  auth or the apparel schema.
+- **Tests.** `scripts/test-policies.sql` checks that an admin sets, changes and clears numbers,
+  that numbers are unique and digits only, that HR reads but cannot change its own, that a
+  manager reads and sets none, and that `profile_names` has no such column. Invented numbers
+  only.
+
+To turn it on, in this order (the page reads the new column through the function):
+
+```sh
+npm run db:migrate
+npx supabase functions deploy recruiting-users --no-verify-jwt --project-ref hibjqcgitqtgmkurghlw
+```
+
+Then merge the pull request (that publishes `web/`).
+
 ## Manual steps in Supabase (do these in order)
 
 You need: a terminal with Node 22 or newer (the Supabase CLI runs through `npx`; the

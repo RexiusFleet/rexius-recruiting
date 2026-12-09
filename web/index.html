@@ -338,7 +338,7 @@
     </div>
     <div class="tablewrap">
       <table id="usersTable" hidden>
-        <thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Status</th><th>Two-factor</th><th></th></tr></thead>
+        <thead><tr><th>Name</th><th>Email</th><th>Employee no.</th><th>Role</th><th>Status</th><th>Two-factor</th><th></th></tr></thead>
         <tbody id="usersRows"></tbody>
       </table>
     </div>
@@ -533,6 +533,7 @@
     <div class="form-grid">
       <label class="span2">Email <input type="email" id="inviteEmail" maxlength="254" required placeholder="name@rexius.com"></label>
       <label>Name <input type="text" id="inviteName" maxlength="120" required placeholder="First Last"></label>
+      <label>Employee number <input type="text" id="inviteEmployee" maxlength="12" inputmode="numeric" pattern="[0-9]*" autocomplete="off" placeholder="Optional, digits only"></label>
       <label>Role
         <select id="inviteRole" required>
           <option value="hr">HR</option>
