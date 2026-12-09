@@ -3055,6 +3055,69 @@ Then merge the pull request (that publishes `web/`). Once the new page is live, 
 follow-up migration `20261211000200` with `npm run db:migrate`; it drops `profiles.mfa_required`
 and needs no deploy.
 
+## What the Rexius sign-in created
+
+Sign-in through the Rexius company app, done on the server (2026-12-10, branch
+`claude/rexius-signin`, Edge Function `recruiting-rexius-signin`, no migration). It replaces the
+browser flow added to `web/app.js` in commits `bb7d9b7` and `c2dd568`, in which the page fetched
+the Rexius token itself: that token is always for one shared login, `recruitingAuth@rexius.com`
+(an HR profile), and the employee number came back beside it, unsigned, so the database saw only
+the shared login and everyone who came in that way was HR.
+
+How it works now:
+
+1. The Rexius app opens the tracker with `?code=<one-time code>`. The page takes the code out of
+   the address at once and posts it to `recruiting-rexius-signin`.
+2. The function posts the code server to server to `https://app.rexius.com/API/authAPI.php`
+   (header `X-Auth-Code`, as the browser did), checks `success == 1`, parses `employee` (JSON in
+   a string) and requires `EmpID` to be digits.
+3. It looks up `recruiting.profiles` by `employee_id`. No row, or no tracker role: "You don't
+   have access to Rexius Recruiter." A profile still holding an admin's temporary password is
+   refused too (it opens nothing until the password is changed); the person signs in with it
+   once below.
+4. It makes a magic link for that profile's own login (`generateLink` type `magiclink`: no
+   email is sent) and returns only the hashed token. The page redeems it with
+   `verifyOtp({token_hash, type: "magiclink"})`, which gives a normal session, so row-level
+   security sees the person's own login and role. Whoever was signed in on that browser before
+   is signed out first, and a failed Rexius sign-in never falls back to them.
+
+Rules (the same in the Apparel app, which builds the same function in its own repo):
+
+- **Anyone not added is refused.** Nothing creates a login or a profile. An admin adds a person
+  on the Users page and enters their employee number there.
+- **One login per employee across both apps.** `auth.users` is shared with the Apparel app, so
+  a person who is in both should have one login, which each app's own profile points to by
+  employee number.
+- **Admins keep password sign-in** (approved by Andy, 2026-12-10). Password sign-in stays on the
+  page for everyone for now.
+- **Nothing from the Rexius reply is kept.** The token, the refresh code and the projectKey are
+  dropped as soon as the reply is read; the name is never read; the code is never logged. The
+  function logs outcomes only (`signed in (hr)`, `no_access`, `refused`, ...).
+- The page no longer calls `app.rexius.com` (removed from `connect-src`) and no longer keeps a
+  Rexius refresh code in `localStorage` (an old one is deleted on load).
+- **The shared login is left alone.** `recruitingAuth@rexius.com` and its HR profile "Recruiting
+  Auth" stay until Andy decides, once this flow is shown to work; nothing new uses them.
+
+Not known yet: whether `authAPI.php` answers a call from a server (no browser `Origin`). It could
+not be checked without a real code. If it refuses, the function answers "Rexius sign-in failed
+or expired" and the person can still sign in with a password.
+
+Tests: `npm run rexius-signin:test` (a stand-in for the Rexius API, invented codes and numbers;
+also checks that the page no longer calls the Rexius app). Checked on the local stack with the
+function served against a local stub: a known employee number signs in as that person, an
+unknown one is refused without reopening the earlier session, password sign-in and sign-out
+work.
+
+To turn it on, in this order:
+
+```sh
+npx supabase functions deploy recruiting-rexius-signin --no-verify-jwt --project-ref hibjqcgitqtgmkurghlw
+```
+
+Then merge the pull request (that publishes `web/`), give each person's profile their employee
+number on the Users page, and open the tracker from the Rexius app. Tell the Rexius app's
+developer that the tracker now exchanges the code on its server.
+
 ## Manual steps in Supabase (do these in order)
 
 You need: a terminal with Node 22 or newer (the Supabase CLI runs through `npx`; the
