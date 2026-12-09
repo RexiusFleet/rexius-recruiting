@@ -1897,7 +1897,7 @@
     var sec = el("details", "sec fold danger-fold");
     var sum = el("summary"); sum.appendChild(el("h3", null, "Delete")); sec.appendChild(sum); body.appendChild(sec);
     sec.appendChild(el("p", "hint", "For spam, tests and duplicates only. A real applicant who was not picked goes to a stage such as Not selected, so the reports stay right. Deleting removes the application with its status, notes, contact log, offers and files" +
-      (a.origin === "manual" ? "." : "; the submission stays in Jotform and will not be imported again, unless you choose to delete it there too.")));
+      (a.origin === "manual" ? "." : "; the submission stays in Jotform and will not be imported again" + (role === "admin" ? ", unless you choose to delete it there too." : "."))));
     var b = el("button", "btn small danger", "Delete this application…"); b.type = "button";
     b.addEventListener("click", function () { openDeleteModal([a]); });
     sec.appendChild(b);
@@ -1907,9 +1907,11 @@
   // Lists what is about to go and asks once. Unticked, "Also delete from Jotform" leaves the
   // submission in Jotform (the tracker never imports it again) and the rows are deleted from
   // here, as before. Ticked, the applications that came through Jotform go to the Edge Function
-  // recruiting-jotform-delete, which deletes the submission in Jotform first (it lands in
-  // Jotform's Trash, kept up to 30 days) and then the application here; when Jotform refuses,
+  // recruiting-jotform-delete, which deletes the submission in Jotform first (for good: a
+  // delete through Jotform's API skips its Trash) and then the application here; when Jotform refuses,
   // nothing is deleted, here or there. Applications typed in from paper only leave the tracker.
+  // The Jotform box is for admins only (2026-12-09: that delete is permanent); HR delete from the
+  // tracker alone and are told the submission stays. The function refuses anyone else as well.
   var DELETE_MAX = 50, DELETE_FN = "recruiting-jotform-delete", DELETE_FN_PART = 10;
   var delList = [], delBusy = false;
   function fromJotform(a) { return a.origin !== "manual" && !!a.submissionId; }
@@ -1934,7 +1936,10 @@
       ul.appendChild(li);
     });
     $("delWhat").textContent = (n === 1 ? "It goes" : "Each one goes") + " with its status, notes, contact log, offers and files. This cannot be undone in the tracker.";
-    $("delJotformBox").hidden = !jot; $("delJotformHint").hidden = !jot;
+    var box = jot > 0 && role === "admin";
+    $("delJotformBox").hidden = !box; $("delJotformHint").hidden = !box;
+    $("delJotformStays").hidden = !(jot > 0 && !box);
+    $("delJotformHint").classList.toggle("warn", $("delJotform").checked);
     $("delJotformLabel").textContent = jot === n ? "Also delete " + (n === 1 ? "it" : "them") + " from Jotform" : "Also delete from Jotform the " + jot + " that came in through it";
     $("delGo").textContent = n === 1 ? "Delete" : "Delete " + n + " applications";
     $("delNote").textContent = note || ""; $("delNote").hidden = !note;
@@ -1946,7 +1951,7 @@
   }
   async function runDelete() {
     if (delBusy || !delList.length) return;
-    var list = delList.slice(), withJotform = !$("delJotformBox").hidden && $("delJotform").checked;
+    var list = delList.slice(), withJotform = role === "admin" && !$("delJotformBox").hidden && $("delJotform").checked;
     var jot = withJotform ? list.filter(fromJotform) : [];
     var plain = withJotform ? list.filter(function (a) { return !fromJotform(a); }) : list;
     delBusy = true;
@@ -3080,6 +3085,7 @@
   $("appBulkClear").addEventListener("click", function () { pickAllShown(false); });
   $("appBulkDelete").addEventListener("click", function () { openDeleteModal(sortRows(applyFilters()).filter(function (a) { return picked[a.id]; })); });
   $("delGo").addEventListener("click", runDelete);
+  $("delJotform").addEventListener("change", function () { $("delJotformHint").classList.toggle("warn", this.checked); });
   $("delCancel").addEventListener("click", closeDeleteModal);
   $("delClose").addEventListener("click", closeDeleteModal);
   $("delModal").addEventListener("click", function (e) { if (e.target === $("delModal")) closeDeleteModal(); });

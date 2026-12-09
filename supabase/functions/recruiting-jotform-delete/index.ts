@@ -8,9 +8,11 @@
 //
 // Request:  POST /functions/v1/recruiting-jotform-delete   { "application_ids": ["<uuid>", ...] }
 //   1 to 25 applications (MAX_PER_REQUEST); the page sends larger selections in parts.
-//   `Authorization: Bearer <the user's Supabase JWT>`. Admin or HR with a two-factor session,
-//   checked through recruiting.current_role() like every table policy: the same people who may
-//   delete an application from the tracker. The gateway's JWT check is off (`verify_jwt =
+//   `Authorization: Bearer <the user's Supabase JWT>`. An admin with a two-factor session,
+//   checked through recruiting.current_role() like every table policy. Admins only since
+//   2026-12-09 (HR too for the first few hours): a delete through Jotform's API is permanent,
+//   so it is kept to admins. HR still delete an application from the tracker alone, in the
+//   browser, which leaves the submission in Jotform. The gateway's JWT check is off (`verify_jwt =
 //   false`), as for the other tracker functions; the function checks itself.
 //
 // For each application, in the order given:
@@ -31,10 +33,11 @@
 //       tracker: deleted | kept | missing (no such application: someone else deleted it first)
 //       stopped: "refused" (Jotform rejected the key, or the key cannot delete) or "limit" (the
 //                account's daily API calls are used up); the applications after it were not tried.
-//   400 bad body, 401 no or bad session, 403 not admin or hr, 405 not POST, 503 not configured.
+//   400 bad body, 401 no or bad session, 403 not an admin, 405 not POST, 503 not configured.
 //
-// Deleting in Jotform moves the submission to Jotform's Trash, where Jotform keeps it for up to
-// 30 days before removing it for good. Nothing about an applicant is read, returned or logged
+// Deleting through Jotform's API is permanent: the submission does not go to Jotform's Trash and
+// cannot be restored (../_shared/jotform-delete.mjs has what was seen). The window that calls
+// this says so before staff confirm. Nothing about an applicant is read, returned or logged
 // here: ids and outcomes only.
 //
 // Environment (Edge Function secrets, never in code or config):
@@ -91,7 +94,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
   if (who.error || !who.data.user) return json(401, { error: "invalid session" });
   const role = await asUser.schema("recruiting").rpc("current_role");
   if (role.error) { console.error(`[${FUNCTION}] current_role: ${role.error.message}`); return json(500, { error: "could not check your role" }); }
-  if (role.data !== "admin" && role.data !== "hr") return json(403, { error: "only HR and admins can delete an application" });
+  if (role.data !== "admin") return json(403, { error: "only an admin can delete an application from Jotform" });
   const userId = who.data.user.id;
 
   // 2. Which applications.
