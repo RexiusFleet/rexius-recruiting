@@ -440,6 +440,10 @@ verify_jwt = false
 # market check. HOSTED PROJECT TOO: deploy with `--no-verify-jwt` (README "What the Users page created").
 [functions.recruiting-users]
 verify_jwt = false
+# Sign-in through the Rexius company app: runs before any session exists, so no JWT check.
+# HOSTED PROJECT TOO: deploy with `--no-verify-jwt` (README "What the Rexius sign-in created").
+[functions.recruiting-rexius-signin]
+verify_jwt = false
 # Secrets (JOTFORM_API_KEY, JOTFORM_WEBHOOK_SECRET, ANTHROPIC_API_KEY_RECRUITING,
 # MARKET_CHECK_SECRET) are never written here; set them with `npx supabase secrets set` or in
 # the dashboard. See README.md step 8.

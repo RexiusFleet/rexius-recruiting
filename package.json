@@ -21,6 +21,7 @@
     "market:test": "node --test scripts/market-check/links.test.mjs scripts/market-check/compare.test.mjs",
     "scan-read:test": "node --test scripts/scan-read/read.test.mjs",
     "jotform-delete:test": "node --test scripts/jotform-delete/delete.test.mjs",
+    "rexius-signin:test": "node --test scripts/rexius-signin/signin.test.mjs",
     "careers:stub": "node scripts/careers-sync/stub-site.mjs",
     "careers:dry-run": "node scripts/careers-sync/dry-run.mjs",
     "purge:unmatched": "node scripts/purge-unmatched.mjs",

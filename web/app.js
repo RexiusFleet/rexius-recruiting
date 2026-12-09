@@ -42,183 +42,41 @@
     history.replaceState(null, "", location.pathname + location.search);
     try { return decodeURIComponent(m[1]); } catch (e) { return ""; }
   })();
-  // Rexius App SSO: consume the URL code before Supabase Auth sees it as a PKCE code.
-  // Native invite/recovery links keep their existing priority and handling.
+  // Sign-in through the Rexius company app (2026-12-10): the Rexius app opens this page with
+  // ?code=<one-time code>. The code is taken out of the address at once (before supabase-js could
+  // read it as its own) and posted to the Edge Function recruiting-rexius-signin, which exchanges it
+  // with the Rexius auth API on the server, finds the tracker profile with that employee number and
+  // returns a one-time magic-link token for that person's own login; verifyOtp turns it into a
+  // normal session. The page never calls the Rexius app and keeps nothing from it. This replaces
+  // the browser flow of commits bb7d9b7 and c2dd568. Invite, reset and copied links come first.
   var launchUrl = new URL(location.href);
   var rexiusCode = !INVITE_TOKEN && !AUTH_LINK.type && !AUTH_LINK.error &&
     !/(?:^#|&)access_token=/.test(location.hash) ? launchUrl.searchParams.get("code") : null;
-  if (rexiusCode !== null) {
+  if (launchUrl.searchParams.has("code")) {
     launchUrl.searchParams.delete("code");
     history.replaceState(null, "", launchUrl.pathname + launchUrl.search + launchUrl.hash);
   }
-  var nativeLink = !!(INVITE_TOKEN || AUTH_LINK.type || AUTH_LINK.error || /(?:^#|&)access_token=/.test(location.hash));
-  var passwordSb = window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseKey, { db: { schema: "recruiting" } });
-  var authMode = "pending", externalSb = null, nativeRequiresLogin = false;
-  var RX_KEY = "rx_external_auth_recruiter", RX_NOTICE = "rr.rexius.signin.notice";
-  var RX_ENDPOINT = "https://app.rexius.com/API/authAPI.php";
-  var RX_PROJECT = "https://hibjqcgitqtgmkurghlw.supabase.co";
-  var rx = { state: null, session: null, own: null, refreshAt: 0, pending: null, timer: null, generation: 0, persisted: false };
+  var sb = window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseKey, { db: { schema: "recruiting" } });
+  // Kevin's browser flow kept a Rexius refresh code here; it is no longer used, so drop it.
+  try { localStorage.removeItem("rx_external_auth_recruiter"); } catch (_) {}
 
-  // Other page modules capture RR.sb synchronously. Keep that reference stable; route every
-  // data/storage/function call to the selected client instead of capturing a stale client.
-  // Rexius codes are NOT GoTrue refresh tokens and must never be passed to setSession().
-  var sb = new Proxy({}, {
-    get: function (_, key) {
-      if (authMode === "failed") throw new Error("Sign-in ended. Reload Recruiter.");
-      if (authMode === "external" && key === "auth") {
-        // Compatibility for modules that only read session/user. No native Auth mutations.
-        return {
-          getSession: async function () { await rxToken(); return { data: { session: rx.session }, error: null }; },
-          getUser: async function () { await rxToken(); return { data: { user: rx.session.user }, error: null }; }
-        };
-      }
-      var client = authMode === "external" ? externalSb : passwordSb;
-      var value = client[key];
-      return typeof value === "function" ? value.bind(client) : value;
+  // Returns null when signed in, otherwise the message to show on the sign-in screen.
+  async function rexiusSignIn(code) {
+    var r = await sb.functions.invoke("recruiting-rexius-signin", { body: { code: code } });
+    var msg = "", hash = "";
+    if (r.error) {
+      msg = "Could not sign you in through the Rexius app. Sign in below.";
+      if (r.error.context && typeof r.error.context.json === "function") { try { var j = await r.error.context.json(); if (j && j.error) msg = j.error; } catch (_) {} }
+      return msg;
     }
-  });
-
-  function rxRead() {
-    try { return JSON.parse(localStorage.getItem(RX_KEY) || "null"); } catch (_) { return null; }
+    hash = r.data && r.data.token_hash;
+    if (!hash) return "Could not sign you in through the Rexius app. Sign in below.";
+    // Whoever was signed in on this browser before gives way to the person the Rexius app sent.
+    try { await sb.auth.signOut({ scope: "local" }); } catch (_) {}
+    var v = await sb.auth.verifyOtp({ token_hash: hash, type: "magiclink" });
+    if (v.error || !v.data || !v.data.session) return "Could not sign you in through the Rexius app" + (v.error ? " (" + v.error.message + ")" : "") + ". Sign in below.";
+    return null;
   }
-  function rxSave(value) {
-    rx.state = value;
-    try { localStorage.setItem(RX_KEY, JSON.stringify(value)); rx.persisted = true; } catch (_) { rx.persisted = false; }
-  }
-  function rxClear() {
-    ++rx.generation;
-    clearTimeout(rx.timer);
-    var saved = rxRead();
-    // An older tab must not remove a newer, different login.
-    if (!rx.state || !saved || saved.flow === rx.state.flow) {
-      try { localStorage.removeItem(RX_KEY); } catch (_) {}
-    }
-    rx.state = rx.session = rx.own = rx.pending = null;
-    rx.timer = null; rx.refreshAt = 0; rx.persisted = false;
-  }
-  function rxClaims(token) {
-    var p = token.split(".");
-    if (p.length !== 3) throw new Error("Rexius returned an invalid token.");
-    var b = p[1].replace(/-/g, "+").replace(/_/g, "/");
-    return JSON.parse(atob(b + "=".repeat((4 - b.length % 4) % 4)));
-  }
-  function rxCheckProfile(own, claims) {
-    if (!own || !["admin", "hr", "advertiser", "manager"].includes(own.role))
-      throw new Error("This account has not been given a role in Rexius Recruiter.");
-    // A temporary password from an admin is replaced through Recruiter's own sign-in first.
-    // Two-factor sign-in was removed on 2026-12-09: a Rexius token is accepted at any assurance level.
-    if (own.must_change_password !== false)
-      throw new Error("Sign in with your Recruiter password to complete account setup.");
-  }
-  async function rxExchange(code, refresh) {
-    var generation = rx.generation, prior = rx.state, priorOwn = rx.own;
-    if (CFG.supabaseUrl.replace(/\/$/, "") !== RX_PROJECT)
-      throw new Error("Rexius automatic sign-in requires the hosted Supabase project.");
-    var response = await fetch(RX_ENDPOINT, {
-      method: "POST", credentials: "omit", cache: "no-store", referrerPolicy: "no-referrer",
-      headers: refresh ? { "X-Auth-Refresh": code } : { "X-Auth-Code": code }
-    });
-    var j = await response.json();
-    if (!response.ok || Number(j.success) !== 1 || typeof j.token !== "string" || !j.token || typeof j.code !== "string" || !j.code)
-      throw new Error("Rexius sign-in failed or expired. Reopen Recruiter from Rexius App or sign in below.");
-    if (generation !== rx.generation) throw new Error("Sign-in was cancelled.");
-    var headers = { apikey: CFG.supabaseKey, Authorization: "Bearer " + j.token };
-    var userResponse = await fetch(RX_PROJECT + "/auth/v1/user", {
-      method: "GET", headers: headers, cache: "no-store", credentials: "omit", referrerPolicy: "no-referrer"
-    });
-    if (!userResponse.ok) throw new Error("The Rexius token is not valid for the Recruiter Supabase project.");
-    var user = await userResponse.json();
-    // The server validated the JWT above. Only then read the signed subject, assurance and expiry.
-    var claims = rxClaims(j.token), expires = Number(claims.exp) * 1000;
-    if (!user.id || claims.sub !== user.id || claims.role !== "authenticated" ||
-        (refresh && (!prior || prior.userId !== user.id)) || !Number.isFinite(expires) || expires <= Date.now() + 5000)
-      throw new Error("Rexius returned an invalid, expired or different account token.");
-    var query = new URL(RX_PROJECT + "/rest/v1/profiles");
-    query.searchParams.set("select", "user_id,role,name,location,must_change_password,temp_password_expires_at");
-    query.searchParams.set("user_id", "eq." + user.id);
-    var profileResponse = await fetch(query.toString(), {
-      method: "GET", headers: Object.assign({}, headers, { "Accept-Profile": "recruiting" }),
-      cache: "no-store", credentials: "omit", referrerPolicy: "no-referrer"
-    });
-    if (!profileResponse.ok) throw new Error("Could not verify Recruiter access. Sign in below.");
-    var rows = await profileResponse.json();
-    var own = Array.isArray(rows) && rows.length === 1 && rows[0].user_id === user.id ? rows[0] : null;
-    rxCheckProfile(own, claims);
-    // Role changes need a clean reload instead of keeping an older role's cached applicant data.
-    if (priorOwn && priorOwn.role !== own.role) throw new Error("Your Recruiter role changed. Sign in again.");
-    if (generation !== rx.generation) throw new Error("Sign-in was cancelled.");
-    var saved = rxRead();
-    if (refresh && rx.persisted && (!saved || saved.flow !== prior.flow || saved.code !== code))
-      throw new Error("This Rexius sign-in was replaced or signed out in another tab.");
-    rxSave({ code: j.code, userId: user.id, project: RX_PROJECT,
-      flow: refresh ? prior.flow : (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + "-" + Math.random()) });
-    rx.own = own;
-    rx.session = { user: user, access_token: j.token, expires_at: Math.floor(expires / 1000), token_type: "bearer" };
-    rx.refreshAt = Math.min(Date.now() + 40 * 60000, expires - Math.min(60000, (expires - Date.now()) / 2));
-    return rx.session;
-  }
-  function rxSchedule() {
-    clearTimeout(rx.timer);
-    if (authMode === "external") rx.timer = setTimeout(function () { rxRefresh().catch(rxFailed); }, Math.max(0, rx.refreshAt - Date.now()));
-  }
-  function rxLocked(run) {
-    return navigator.locks && navigator.locks.request ? navigator.locks.request(RX_KEY, run) : run();
-  }
-  function rxRefresh() {
-    if (rx.pending) return rx.pending;
-    var generation = rx.generation;
-    var task = rxLocked(async function () {
-      if (generation !== rx.generation || !rx.state) throw new Error("Rexius sign-in ended.");
-      var saved = rxRead();
-      if (rx.persisted) {
-        if (!saved || saved.flow !== rx.state.flow || saved.userId !== rx.state.userId || saved.project !== RX_PROJECT || !saved.code)
-          throw new Error("Rexius sign-in was replaced or signed out in another tab.");
-        rx.state = saved;
-      }
-      var next = await rxExchange(rx.state.code, true);
-      if (authMode === "external") { session = next; rxSchedule(); }
-      return next;
-    });
-    rx.pending = task;
-    task.then(function () { if (rx.pending === task) rx.pending = null; }, function () { if (rx.pending === task) rx.pending = null; });
-    return task;
-  }
-  async function rxToken() {
-    if (authMode !== "external" || !rx.session) throw new Error("Rexius sign-in ended.");
-    try {
-      if (Date.now() >= rx.refreshAt) await rxRefresh();
-      if (authMode !== "external" || !rx.session) throw new Error("Rexius sign-in ended.");
-      return rx.session.access_token;
-    } catch (e) { rxFailed(e); throw e; }
-  }
-  function rxLoginError(message) {
-    $("loginError").textContent = message;
-    $("loginBtn").disabled = false;
-  }
-  function rxFailed(error) {
-    if (authMode === "native") {
-      show("loginView"); rxLoginError(error && error.message || "Could not sign in."); return;
-    }
-    if (authMode !== "external" && authMode !== "pending") return;
-    var active = authMode === "external";
-    var message = error && error.message || "Rexius sign-in ended. Sign in again.";
-    rxClear(); authMode = active ? "failed" : "native";
-    session = null; profile = null; role = null; staff = seesSpend = adsWork = seesAiCost = false;
-    show("loginView"); resetData();
-    if (active) {
-      // Reload to remove applicant data and cancel any in-flight work from the expired identity.
-      // The one-shot notice also prevents a different cached native session from opening.
-      try { sessionStorage.setItem(RX_NOTICE, message); location.reload(); return; } catch (_) {}
-      $("loginBtn").disabled = true;
-      $("loginError").textContent = message + " Reload this page to sign in again.";
-    } else {
-      booted = false; nativeRequiresLogin = true; $("loginBtn").disabled = true;
-      // Do not let a native refresh event revive a different pre-existing account.
-      Promise.resolve().then(function () { return passwordSb.auth.signOut({ scope: "local" }); })
-        .catch(function () {}).finally(function () { booted = true; rxLoginError(message); });
-    }
-  }
-
 
   var PAGE = 1000;              // PostgREST max rows per request (config.toml max_rows)
   var SHOW_STEP = 100;          // "Show more" step (the prototype used 250; 100 keeps the scroll short, 2026-10-30)
@@ -450,34 +308,17 @@
 
   // ---------- Auth ----------
   async function signIn(email, password) {
-    if (authMode !== "native") return;
-    rxClear();
     $("loginError").textContent = ""; $("loginNote").textContent = "";
     $("loginBtn").disabled = true;
     var res = await sb.auth.signInWithPassword({ email: email, password: password });
     $("loginBtn").disabled = false;
     if (res.error) { $("loginError").textContent = res.error.message === "Invalid login credentials" ? "Wrong email or password." : res.error.message; return; }
     $("loginPassword").value = "";
-    if (nativeRequiresLogin) {
-      nativeRequiresLogin = false;
-      await onSession(res.data.session);
-    }
   }
   // Sign out everywhere; if the server cannot be reached, at least forget the session on this
   // device (a failed sign-out used to leave it in the browser while the sign-in screen showed).
   // Then reload, so nothing about any applicant is left in the page or its memory.
   async function signOut() {
-    var wasExternal = authMode === "external";
-    rxClear();
-    if (wasExternal) {
-      authMode = "failed";
-      session = null; profile = null; role = null; staff = seesSpend = adsWork = seesAiCost = false;
-      show("loginView"); resetData();
-      // Local logout: no native session or Rexius refresh code is sent to GoTrue.
-      try { sessionStorage.setItem(RX_NOTICE, "Signed out of Rexius Recruiter."); } catch (_) {}
-      try { await passwordSb.auth.signOut({ scope: "local" }); } catch (_) {}
-      location.hash = ""; location.reload(); return;
-    }
     var r = null;
     try { r = await sb.auth.signOut(); } catch (e) { r = { error: e }; }
     if (r && r.error) { try { await sb.auth.signOut({ scope: "local" }); } catch (e) { /* cleared below */ } }
@@ -583,10 +424,9 @@
     }
     // The person's own profile row is readable whatever their state (migration 20261102000100),
     // and it says whether they still hold a temporary password from an admin (20261119000100).
-    var res = authMode === "external" ? { data: rx.own, error: null } : await sb.from("profiles").select("user_id, role, name, location, must_change_password, temp_password_expires_at").eq("user_id", s.user.id).maybeSingle();
+    var res = await sb.from("profiles").select("user_id, role, name, location, must_change_password, temp_password_expires_at").eq("user_id", s.user.id).maybeSingle();
     if (res.error) { show("loginView"); $("loginError").textContent = "Could not read your profile: " + errText(res.error); return; }
     var own = res.data;
-    if (authMode !== "external") {
     var viaLink = AUTH_LINK.type === "invite" || AUTH_LINK.type === "recovery";
     // Order: password -> new password after a link or a temporary password -> the tracker.
     // Two-factor sign-in was removed on 2026-12-09 (migration 20261211000100). The database
@@ -610,7 +450,6 @@
       show("setPasswordView");
       return;
     }
-    } // native Supabase Auth gate; the external path was checked in rxExchange()
     profile = res.data; role = profile.role; staff = role === "admin" || role === "hr";
     seesSpend = role === "admin" || role === "advertiser"; adsWork = staff || role === "advertiser"; seesAiCost = role === "admin";
     $("who").textContent = profile.name + " · " + (ROLE_NAMES[role] || role);
@@ -3263,7 +3102,6 @@
   // ---------- Shared API for the page scripts (positions.js, documents.js, reports.js) ----------
   window.RR = {
     sb: sb, $: $, el: el, BUCKET: BUCKET, SIGNED_URL_SECONDS: SIGNED_URL_SECONDS,
-    externalAuth: function () { return authMode === "external"; },
     fmtDate: fmtDate, fmtDay: fmtDay, fmtDateTime: fmtDateTime, ymd: ymd, oregonYmd: oregonYmd, safeHref: safeHref, rowOpens: rowOpens, relTime: relTime, errText: errText, fileName: fileName,
     notice: notice, clearNotice: clearNotice, downloadCsv: downloadCsv, csvCell: csvCell,
     registerPage: registerPage, go: go, setHeader: setHeader, showDrawer: showDrawer, closeDrawer: closeDrawer, openApplicant: openApplicant,
@@ -3282,63 +3120,42 @@
   };
 
   // ---------- Boot ----------
-  // Keep existing native invite/password/recovery flows. An explicit Rexius launch never
-  // silently falls back to another cached user's native session if the exchange fails.
+  // getSession() restores a persisted session from localStorage; onAuthStateChange covers sign-in,
+  // sign-out and token refresh after that. A launch from the Rexius app (?code=) signs in first and
+  // never falls back to someone else's session left on this browser when it fails.
   var booted = false;
-  passwordSb.auth.onAuthStateChange(function (event, s) {
-    if (!booted || nativeRequiresLogin || authMode !== "native") return;
-    // Exit the Auth callback before making other Supabase requests.
+  sb.auth.onAuthStateChange(function (event, s) {
+    if (!booted) return;
+    // Leave the Auth callback before making other Supabase requests.
     setTimeout(function () {
-      if (!booted || nativeRequiresLogin || authMode !== "native") return;
       if (event === "SIGNED_IN" || event === "SIGNED_OUT" || event === "USER_UPDATED") {
         if (!s || !session || s.user.id !== session.user.id) onSession(s); else session = s;
       } else if (event === "PASSWORD_RECOVERY" && s) {
+        // A recovery link that supabase-js only noticed after boot (rare): same password screen.
         session = s; AUTH_LINK.type = "recovery"; onSession(s);
       } else if (s && event !== "INITIAL_SESSION") session = s;
     }, 0);
   });
   async function startAuth() {
-    var noticeText = "";
-    try { noticeText = sessionStorage.getItem(RX_NOTICE) || ""; sessionStorage.removeItem(RX_NOTICE); } catch (_) {}
-    var saved = rxRead();
-    if (nativeLink) { rxClear(); }
-    else if (rexiusCode !== null || (!noticeText && saved && saved.project === RX_PROJECT && saved.code && saved.userId && saved.flow)) {
-      try {
-        if (rexiusCode !== null) {
-          await rxLocked(async function () { rxClear(); await rxExchange(rexiusCode, false); });
-        } else {
-          rx.state = saved; rx.persisted = true; await rxRefresh();
-        }
-        externalSb = window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseKey, {
-          db: { schema: "recruiting" }, accessToken: rxToken
-        });
-        authMode = "external"; booted = true; rxSchedule();
-        await onSession(rx.session);
+    if (rexiusCode !== null) {
+      $("loginNote").textContent = "Signing you in through the Rexius app…";
+      var failed = null;
+      try { failed = await rexiusSignIn(rexiusCode); } catch (e) { failed = "Could not sign you in through the Rexius app. Sign in below."; }
+      $("loginNote").textContent = "";
+      if (failed) {
+        try { await sb.auth.signOut({ scope: "local" }); } catch (_) {}
+        booted = true; await onSession(null);
+        $("loginError").textContent = failed;
         return;
-      } catch (e) { rxFailed(e); return; }
+      }
     }
-    authMode = "native";
-    if (noticeText && !nativeLink) {
-      nativeRequiresLogin = true;
-      // Clear a cached native login before allowing a deliberate manual sign-in.
-      try { await passwordSb.auth.signOut({ scope: "local" }); } catch (_) {}
-      booted = true; await onSession(null); rxLoginError(noticeText); return;
-    }
-    var res = await passwordSb.auth.getSession();
-    if (INVITE_TOKEN) { show("acceptView"); return; }
+    var res = await sb.auth.getSession();
+    if (INVITE_TOKEN) { show("acceptView"); return; } // acceptInvite() or skipInvite() boots
     booted = true;
     await onSession(res.data ? res.data.session : null);
   }
-  window.addEventListener("storage", function (e) {
-    if (authMode !== "external" || (e.key !== RX_KEY && e.key !== null) || !rx.persisted) return;
-    var saved = rxRead();
-    if (!saved || !rx.state || saved.flow !== rx.state.flow || saved.userId !== rx.state.userId)
-      rxFailed(new Error("Rexius sign-in ended in another tab. Sign in again."));
-  });
-  document.addEventListener("visibilitychange", function () {
-    if (!document.hidden && authMode === "external" && Date.now() >= rx.refreshAt) rxRefresh().catch(rxFailed);
-  });
-  // All sibling scripts must have a chance to register their pages before the initial gate.
-  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", function () { startAuth().catch(rxFailed); }, { once: true });
-  else setTimeout(function () { startAuth().catch(rxFailed); }, 0);
+  // All sibling scripts must have a chance to register their pages before the first gate.
+  function boot() { startAuth().catch(function (e) { booted = true; onSession(null); $("loginError").textContent = "Could not start: " + errText(e); }); }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot, { once: true });
+  else setTimeout(boot, 0);
 })();
