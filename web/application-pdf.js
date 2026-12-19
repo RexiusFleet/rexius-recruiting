@@ -13,7 +13,14 @@
  * Model (everything optional except name and sections):
  *   { name, subtitle, byline, sections: [
  *       { title, rows: [[label, value], ...] }            key/value block
- *       { title, jobs: [{ title, employer, location, start, end, reason, responsibilities }] }
+ *       { title, hint, rows, jobs: [{ n, employer, fields: [[label, value, empty], ...] }], items, empty }
+ *                                                         Work History: a line of context, the
+ *                                                         rows above the employers, one numbered
+ *                                                         block per employer with every field as a
+ *                                                         label/value row (`empty` true greys a
+ *                                                         "not given"), then question/answer pairs;
+ *                                                         `empty` is the line shown when no
+ *                                                         employer was listed
  *       { title, items: [{ q, a }] }                       question/answer list
  *       { title, text }                                    a paragraph
  *     ], note }
@@ -29,16 +36,33 @@
 
   function has(v) { return v != null && String(v).trim() !== ""; }
 
-  function job(w, j, K) {
-    var head = [j.title, j.employer].filter(Boolean).join(" at ");
-    var when = [j.start, j.end || (j.start ? "present" : "")].filter(Boolean).join(" – ");
-    var meta = [j.location, when].filter(Boolean).join(" · ");
-    w.need(64);
-    w.paragraph(head || "(employer not named)", { size: 10.5, style: "semibold", after: 1 });
-    if (meta) w.paragraph(meta, { size: 9, color: K.C.mute, after: 3 });
-    if (j.responsibilities) w.paragraph(j.responsibilities, { size: 10, after: 2 });
-    if (j.reason) w.paragraph("Reason for leaving: " + j.reason, { size: 9.5, style: "italic", color: K.C.mute, after: 2 });
-    w.space(7);
+  // One employer: its number and name, then every field of its block as a label/value row, so a
+  // reference check finds the phone, the dates and the supervisor in the same place each time.
+  // An employer's block is never split across pages when it fits on one; a longer block keeps its
+  // name with its first rows.
+  //
+  // For the few minutes after a release a browser can hold one of the page's scripts from before
+  // it: a job without `fields` (app.js from before 2026-12-18) is drawn from the six parts it
+  // has, and a kit without kvHeight or pageRoom (pdf-kit.js from before then) is measured roughly.
+  function fieldsOf(j) {
+    if (j.fields) return j.fields;
+    return [["Location", j.location], ["Job title", j.title], ["Role and responsibilities", j.responsibilities],
+      ["Start date", j.start], ["End date", j.end], ["Reason for leaving", j.reason]].filter(function (f) { return has(f[1]); });
+  }
+  function rowHeight(w, label, value) { return w.kvHeight ? w.kvHeight(label, value) : (has(value) ? 19 : 0); }
+  function pageRoom(w) { return w.pageRoom ? w.pageRoom() : 620; }
+  function jobHeight(w, j) {
+    var h = 25;                                        // the name line and the space under the block
+    fieldsOf(j).forEach(function (f) { h += rowHeight(w, f[0], f[1]); });
+    return h;
+  }
+  function job(w, j, K, first) {
+    var fields = fieldsOf(j), h = jobHeight(w, j) + (first ? 0 : 22);
+    var broke = w.need(h <= pageRoom(w) ? h : 62 + Math.min(fields.length, 4) * 19);
+    if (!first && !broke) { w.space(3); w.rule(K.C.line, 0.5); w.space(16); }
+    w.paragraph((j.n ? j.n + ". " : "") + (j.employer || "(employer not named)"), { size: 11, style: "semibold", after: 5 });
+    fields.forEach(function (f) { w.kv(f[0], f[1], f[2] ? { valueColor: K.C.faint } : null); });
+    w.space(4);
   }
 
   async function build(model) {
@@ -67,14 +91,27 @@
 
     (model.sections || []).forEach(function (s) {
       var rows = (s.rows || []).filter(function (r) { return has(r[1]) && !(s.title === "Application" && lifted[r[0]]); });
-      var jobs = (s.jobs || []).filter(function (j) { return j.employer || j.title; });
+      var jobs = s.jobs || [];
       var items = (s.items || []).filter(function (i) { return has(i.a); });
-      if (!rows.length && !jobs.length && !items.length && !has(s.text)) return;
-      w.heading(s.title);
+      if (!rows.length && !jobs.length && !items.length && !has(s.text) && !has(s.empty)) return;
+      // A section of employers starts on the page its first employer is on.
+      var keep = 0;
+      if (jobs.length) {
+        if (has(s.hint)) { w.font("normal", 8.5); keep += w.pdf.splitTextToSize(K.safeText(s.hint), w.width).length * 8.5 * 1.38 + 8; }
+        rows.forEach(function (r) { keep += rowHeight(w, r[0], r[1]); });
+        keep += (rows.length ? 8 : 0) + jobHeight(w, jobs[0]);
+        if (34 + keep > pageRoom(w)) keep = 0;
+      }
+      w.heading(s.title, keep || undefined);
+      if (has(s.hint)) w.paragraph(s.hint, { size: 8.5, color: K.C.mute, after: 8 });
       rows.forEach(function (r) { w.kv(r[0], r[1]); });
-      jobs.forEach(function (j) { job(w, j, K); });
+      if (rows.length && jobs.length) w.space(8);
+      jobs.forEach(function (j, n) { job(w, j, K, n === 0); });
+      if (!jobs.length && has(s.empty)) w.paragraph(s.empty, { size: 10, color: K.C.mute, after: 8 });
+      if (jobs.length && items.length) { w.space(3); w.rule(K.C.line, 0.5); w.space(16); }
       items.forEach(function (i) {
-        w.need(34);
+        // A question keeps its answer's first line on its page, however many lines the question takes.
+        w.font("normal", 9); w.need(w.pdf.splitTextToSize(K.safeText(i.q), w.width).length * 9 * 1.38 + 1 + 16);
         w.paragraph(i.q, { size: 9, color: K.C.mute, after: 1 });
         w.paragraph(i.a, { size: 10, after: 7 });
       });

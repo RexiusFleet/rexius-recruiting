@@ -435,9 +435,10 @@ manager feedback are left out: it is a hand-off document, not an HR record):
 - Application: position (and the matched opening when it differs), location, form, source,
   referred by, available start, education, worked at Rexius before, applied before, student,
   forklift experience, herbicide licence, driver licence class, skills, portfolio link, and the
-  notes typed from a paper form.
+  notes typed from a paper form. (Student and skills moved to Work History on 2026-12-18.)
 - Employment history: each employer with title, location, dates, responsibilities and reason
-  for leaving.
+  for leaving. (Since 2026-12-18 this is **Work History**, with every question of the form's
+  job part; see "What the Work History section in the application PDF created".)
 - Files: the names of the resume, portfolio and scan on file, so the reader knows what was sent
   alongside (the files themselves are opened or attached separately, as before).
 - Other answers (admin and hr only, Jotform rows only): every remaining cleaned answer in form
@@ -2265,6 +2266,79 @@ and not added yet stays with that application, as before.
 Checked on the local stack on 2026-12-04: the buttons and J/K stepped through five
 applications in order with the ends disabled, J in the note box did nothing, a search that
 left the open application out hid the arrows, and the head fits a phone screen.
+
+## What the Work History section in the application PDF created
+
+`web/` only (2026-12-18, branch `claude/applications-pdf-work-history`); nothing to apply or
+deploy. Asked for by HR, who use the application PDF to review past employment and check
+references and need everything the applicant gave about each job in one place.
+
+Until now the PDF's "Employment history" gave each employer's name, title, location, dates,
+responsibilities and reason for leaving. The employer's phone number and the supervisor's name
+and title were in the staff copy only further down, under "Other answers", as loose questions
+that did not say which employer they belonged to.
+
+- **Work History** replaces Employment history in the PDF. Each employer is a numbered block
+  headed by its name, with one labelled row for every question that part of the form asks, in
+  the form's order: Location, Employer phone, Job title, Role and responsibilities, Start date,
+  End date, Supervisor, Supervisor's title, Reason for leaving. (The 2025 Spanish form and the
+  CAS form have no separate box for the role, so their blocks have eight rows.)
+- **Every row shows, filled in or not.** A box the applicant left empty reads "not given" in
+  grey, so the reader can tell "not answered" from "not in the tracker" and finds each fact in
+  the same place for every employer. An employer is listed when any of its boxes was filled in
+  (before: only with a name or a title).
+- **Above the employers:** "May contact current employer" (the form's "If presently employed,
+  may we contact your current employer to verify employment?") and "Student or no job yet".
+  **Below them:** "Relevant skills and experience", moved here from the Application section
+  because the form asks for it in this part, and on the 2025 Spanish form the explanation of
+  gaps in employment.
+- **No employers:** the section says "No employers were listed on this application." instead of
+  being left out.
+- **Nothing is shown twice.** What Work History shows is left out of "Other answers".
+- **Layout.** An employer's block is not split across pages when it fits on one, and the section
+  starts on the page its first employer is on. Under "Other answers" a question now keeps its
+  answer's first line on its page.
+
+**Which answers count as that part of the form.** No field map names the phone or supervisor
+questions, and nothing is hardcoded per form: for admin and hr, an employer's block is every
+question that sits on the form between that employer's first and last mapped question, in the
+order `forms.questions` gives, labelled from the form's own question text (the English half on a
+Spanish form). The questions just above the first employer that no field map names lead the
+section, and one asked straight after the last employer about those jobs closes it. A question
+added to a form later is not in `forms.questions` (that copy is never refreshed), so its answer
+stays under "Other answers" as before.
+
+**Who sees what is unchanged.** Admin and hr already had every one of these answers in their
+copy; they have moved, not appeared. A manager's or advertiser's copy is still built from the
+curated view (`applications_for_managers`) and nothing else: the same Work History layout with
+the parts that view gives (location, job title, role, dates, reason for leaving), and no
+employer phone, supervisor, "may contact current employer" or student row. No field map and no
+view changed, so nothing new reaches the manager view or a Claude summary.
+
+**Paper applications** show the seven parts the Add application form keeps per employer, in the
+online form's order, with "May contact current employer" and the student box above them. The
+paper entry keeps no employer phone or supervisor (the scan read leaves supervisors' names
+out), so those rows are absent rather than "not given"; the scan itself has them.
+
+**Fixed on the way (Spanish forms).** Where a Spanish form lets the applicant tick more than one
+box (preferred contact method; student / no job experience), the drawer and the PDF kept only
+the first ticked box. Each ticked box is now kept, so "Phone/ Teléfono" with "Email/ Correo
+electrónico" reads "Phone, Email" instead of "Phone".
+
+**Files.** `web/app.js` (`workHistory()`, used by `applicationModel()`; the per-box fix in
+`detailsFromAnswers()`), `web/application-pdf.js` (the employer block, keeping blocks whole) and
+the shared `web/pdf-kit.js` (`kv()` can grey a value; new `kvHeight()` and `pageRoom()`; the
+market reports use none of the three). `web/index.html` is unchanged; for the minutes after a
+release a browser can hold one of these scripts from before it, so the new PDF script also
+draws a job in the older shape and the model still carries the older keys. The sample document
+of `npm run pdf:samples` has the new section. The drawer's own Employment history is unchanged.
+
+Checked on 2026-12-18 on a copy of `web/` that talks to the local stack, with invented answers
+on an English application (three employers, the third nearly empty), a 2025 Spanish one, a
+paper one and one with no employer: as hr each PDF had every question of its form's job
+part in the right block and nothing repeated under "Other answers"; as a manager the same four
+had only the curated parts. A read-only look at the hosted project found every form's stored
+questions in the shape this relies on.
 
 ## What the markers under the name changed
 

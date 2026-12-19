@@ -1697,7 +1697,13 @@
   function detailsFromAnswers(a, answers) {
     var f = formById[a.formId]; var fm = a.origin === "manual" ? MANUAL_FIELD_MAP : ((f && f.field_map) || {}); var es = a.language === "es" && a.origin !== "manual";
     var get = function (key) { var q = fm[key]; return q && typeof q === "string" ? answers[q] : undefined; };
-    var txt = function (key, lang) { var t = toText(get(key)); return lang && es ? firstLang(t) : t; };
+    // A Spanish form's choices read "Phone/ Teléfono": keep the English half of each ticked box
+    // (of the joined text until 2026-12-18, which dropped every box after the first).
+    var txt = function (key, lang) {
+      var v = get(key);
+      if (lang && es && Array.isArray(v)) return v.map(function (x) { return firstLang(toText(x)); }).filter(Boolean).join(", ");
+      var t = toText(v); return lang && es ? firstLang(t) : t;
+    };
     var employers = (fm.employers || []).map(function (e) {
       return { employer: toText(answers[e.name]), location: toText(answers[e.location]), title: toText(answers[e.title]), start: toText(answers[e.start]), end: toText(answers[e.end]), reason: toText(answers[e.reason]), responsibilities: toText(answers[e.responsibilities]) };
     }).filter(function (e) { return e.employer || e.title; });
@@ -2597,6 +2603,116 @@
   // Dates in the PDF always carry the year: the file outlives the screen it was made from.
   function fullDate(d) { return d ? d.toLocaleDateString(undefined, { month: "long", day: "numeric", year: "numeric" }) : ""; }
   function fullDay(s) { var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(s || ""); return m ? fullDate(new Date(+m[1], +m[2] - 1, +m[3])) : (s || ""); }
+  // Work History: the form's job-history part, employer by employer, for reference checks.
+  // Staff get every answer the form holds there. An employer's block is every question that sits
+  // on the form between that employer's first and last mapped question, so the phone number and
+  // the supervisor's name and title (which no field map names) come with it under the form's own
+  // labels, as would a question Rexius adds to a block later. The questions just above the first
+  // employer that no field map names (may we contact the current employer; on two forms, not yet
+  // had a job) lead the section, and one asked straight after the last employer about those jobs
+  // (the 2025 Spanish form's gaps in employment) closes it. A paper application has the seven
+  // parts it stores per employer. A manager's copy is built from the curated view's seven parts
+  // and nothing else.
+  // Returns { rows, jobs, items, used }: `used` are the answers shown here, which "Other
+  // answers" then leaves out. An employer is listed when any of its answers is filled in, and a
+  // listed employer shows every field of its block, "not given" where the applicant left it empty.
+  // A job is { n, employer, fields: [[label, value, empty]] }; it also carries the six parts by
+  // name (title, location, ...) as before 2026-12-18, so an application-pdf.js a browser still
+  // holds from before then draws the job as it used to. Those can go once that release is old.
+  var JOB_PART_LABELS = { location: "Location", title: "Job title", responsibilities: "Role and responsibilities", start: "Start date", end: "End date", reason: "Reason for leaving" };
+  var JOB_PARTS = ["location", "title", "responsibilities", "start", "end", "reason"];
+  var NOT_GIVEN = "not given";
+  function workFieldLabel(label, type) {
+    if (type === "control_phone") return "Employer phone";
+    if (/supervisor/i.test(label)) return /title/i.test(label) ? "Supervisor\u2019s title" : "Supervisor";
+    return label.replace(/^\d+\.\s*/, "").replace(/\s*\(please be specific\)\s*$/i, "").replace(/\s*:\s*$/, "") || "Answer";
+  }
+  function workHistory(a, answers, d) {
+    var out = { rows: [], jobs: [], items: [], used: {} };
+    if (!staff) {
+      (d.employers || []).forEach(function (e, i) {
+        if (!JOB_PARTS.concat("employer").some(function (p) { return e[p]; })) return;
+        // The view cannot say whether the form had a box for the role, so an empty one is left out.
+        var mj = { n: i + 1, employer: e.employer, fields: JOB_PARTS.filter(function (p) { return p !== "responsibilities" || e[p]; }).map(function (p) { return [JOB_PART_LABELS[p], e[p] || NOT_GIVEN, !e[p]]; }) };
+        JOB_PARTS.forEach(function (p) { mj[p] = e[p] || ""; });
+        out.jobs.push(mj);
+      });
+      if (d.skills) out.items.push({ q: "Relevant skills and experience", a: d.skills });
+      return out;
+    }
+    var manual = a.origin === "manual", es = a.language === "es" && !manual;
+    var f = formById[a.formId]; var qs = manual ? {} : ((f && f.questions) || {}); var fm = manual ? MANUAL_FIELD_MAP : ((f && f.field_map) || {});
+    var never = {}; (fm.never_import || []).forEach(function (q) { never[String(q)] = true; });
+    var keyOf = {}; Object.keys(fm).forEach(function (k) { if (typeof fm[k] === "string") keyOf[fm[k]] = k; });
+    var ids = manual ? MANUAL_KEYS.slice() : Object.keys(qs).sort(function (x, y) { return parseInt(qs[x].order, 10) - parseInt(qs[y].order, 10); });
+    var at = {}; ids.forEach(function (q, i) { at[q] = i; });
+    var typeOf = function (q) { return qs[q] ? qs[q].type : ""; };
+    var answerable = function (q) { return !SKIP_TYPES[typeOf(q)] && !never[q]; };
+    var label = function (q) {
+      var t = manual ? (MANUAL_ANSWER_LABELS[q] || q) : String((qs[q] && qs[q].text) || "");
+      t = t.replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/\s+/g, " ").trim();
+      return es ? firstLang(t) : t;
+    };
+    // A Spanish form's "Yes/Si" reads "Yes"; any other choice is shown as the form words it.
+    var text = function (q) {
+      var v = toText(answers[q]).trim();
+      if (es && /^control_(radio|checkbox|dropdown)$/.test(typeOf(q)) && /^(yes|no)$/i.test(firstLang(v))) v = firstLang(v);
+      return v;
+    };
+    var employers = Array.isArray(fm.employers) ? fm.employers : [];
+    var owner = {};   // question -> which employer's field map names it
+    employers.forEach(function (e, i) { Object.keys(e || {}).forEach(function (p) { if (typeof e[p] === "string") owner[e[p]] = i; }); });
+    var firstAt = null, lastAt = null, partOrder = ["name"].concat(JOB_PARTS);
+    employers.forEach(function (e, i) {
+      var partOf = {}; Object.keys(e || {}).forEach(function (p) { if (typeof e[p] === "string") partOf[e[p]] = p; });
+      var pos = Object.keys(partOf).filter(function (q) { return at[q] != null; }).map(function (q) { return at[q]; });
+      var block = pos.length ? ids.slice(Math.min.apply(null, pos), Math.max.apply(null, pos) + 1).filter(function (q) {
+        return answerable(q) && !keyOf[q] && (owner[q] == null || owner[q] === i);
+      }) : [];
+      Object.keys(partOf).forEach(function (q) { if (block.indexOf(q) < 0) block.push(q); });   // a mapped question the form's list does not hold
+      if (manual || !pos.length) block.sort(function (x, y) { return partOrder.indexOf(partOf[x]) - partOrder.indexOf(partOf[y]); });   // the online form's order
+      if (i === 0 && pos.length) firstAt = Math.min.apply(null, pos);
+      if (pos.length) lastAt = Math.max(lastAt == null ? -1 : lastAt, Math.max.apply(null, pos));
+      var fields = [], sj = { n: i + 1, employer: "", fields: fields }, any = false;
+      block.forEach(function (q) {
+        var p = partOf[q], v = text(q);
+        out.used[q] = true;
+        if (v) any = true;
+        if (p === "name") { sj.employer = v; return; }
+        if (p && JOB_PARTS.indexOf(p) >= 0) sj[p] = v;
+        fields.push([p ? (JOB_PART_LABELS[p] || p) : workFieldLabel(label(q), typeOf(q)), v || NOT_GIVEN, !v]);
+      });
+      if (any) out.jobs.push(sj);
+    });
+    // Just above the first employer: walk back over the answers no field map names, past the
+    // student and skills questions (shown from their own keys below), and stop at the section's
+    // opening text or at the first question that belongs to another part of the form.
+    var before = [];
+    for (var k = (firstAt == null ? 0 : firstAt) - 1; k >= 0 && before.length < 6; k--) {
+      var q = ids[k], key = keyOf[q];
+      if (!answerable(q) || owner[q] != null || (key && key !== "student" && key !== "relevant_skills")) break;
+      if (!key) before.unshift(q);
+    }
+    before.forEach(function (q) {
+      var v = text(q), l = label(q);
+      out.used[q] = true;
+      if (!v) return;
+      if (/current employer/i.test(l)) out.rows.push(["May contact current employer", v]);
+      else if (/not yet had a job|student/i.test(l)) out.rows.push(["Student or no job yet", v]);
+      else out.items.push({ q: l, a: v });
+    });
+    if (d.student) out.rows.push(["Student or no job yet", d.student]);
+    if (d.skills) out.items.push({ q: "Relevant skills and experience", a: d.skills });
+    // Straight after the last employer: a question about those jobs that no field map names.
+    for (var n = (lastAt == null ? ids.length : lastAt) + 1; n < ids.length && n <= lastAt + 4; n++) {
+      var after = ids[n];
+      if (SKIP_TYPES[typeOf(after)] === 1 && typeOf(after) !== "control_head" && typeOf(after) !== "control_pagebreak") continue;
+      if (!answerable(after) || keyOf[after] || owner[after] != null || !/employment|employer|job history|work history/i.test(label(after))) break;
+      out.used[after] = true;
+      if (text(after)) out.items.push({ q: label(after), a: text(after) });
+    }
+    return out;
+  }
   async function applicationModel(id) {
     var a = appById[id]; if (!a) throw new Error("Application not loaded");
     var answers = {}, d;
@@ -2619,11 +2735,14 @@
       ["Heard from", a.source + (a.sourceDetail ? " (" + a.sourceDetail + ")" : "")], ["Referred by", a.referredBy],
       ["Can start", fullDay(a.availableStart)], ["Education", d.education], ["Worked at Rexius before", d.workedBefore], ["Earlier Rexius work", d.workedBeforeDetails],
       ["Applied before", d.appliedBefore], ["Earlier application", d.appliedBeforeDetails],
-      ["Student", d.student], ["Forklift experience", d.forklift], ["Herbicide licence", d.herbicide], ["Driver licence class", d.licenceClass], ["Skills", d.skills],
+      ["Forklift experience", d.forklift], ["Herbicide licence", d.herbicide], ["Driver licence class", d.licenceClass],
       ["Licences and certifications", d.certifications], ["Other qualifications", d.otherQualifications],
       ["Portfolio link", d.portfolioLink], ["Notes from the paper form", d.manualNotes]
     ] });
-    sections.push({ title: "Employment history", jobs: (d.employers || []).slice() });
+    var work = workHistory(a, answers, d);
+    sections.push({ title: "Work History", rows: work.rows, jobs: work.jobs, items: work.items,
+      hint: work.jobs.length ? "Employers in the order the applicant listed them; the form asks for the current or most recent job first." + (work.jobs.some(function (j) { return j.fields.some(function (x) { return x[2]; }); }) ? " \u201cNot given\u201d marks a box the applicant left empty." : "") : "",
+      empty: "No employers were listed on this application." });
     var translated = staff ? (window.RR && RR.summary ? await RR.summary.latestTranslations(id) : []) : ((a.curated && a.curated.translation) || []);
     if (translated.length) sections.push({ title: "English translation (by Claude)", items: translated.map(function (t) { return { q: t.label || t.key, a: (t.english || "") + (t.original ? "\nOriginal: " + t.original : "") }; }) });
     var fileNames = a.files.map(fileLabel);
@@ -2639,6 +2758,7 @@
         else if (Array.isArray(v)) v.forEach(function (e) { if (e && typeof e === "object") Object.keys(e).forEach(function (kk) { used[String(e[kk])] = true; }); });
         else if (v && typeof v === "object") Object.keys(v).forEach(function (kk) { if (typeof v[kk] === "string") used[v[kk]] = true; });
       });
+      Object.keys(work.used).forEach(function (q) { used[q] = true; });   // shown under Work History
       sections.push({ title: "Other answers", items: answerItems(a, answers, used).map(function (it) { return { q: it.qFull, a: it.a }; }) });
     }
     return {
