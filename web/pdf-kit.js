@@ -190,17 +190,30 @@
     o = o || {};
     var lw = o.labelWidth || 150, size = 10, lh = size * 1.38;
     this.font("normal", 9, C.mute); var ll = this.pdf.splitTextToSize(safeText(label), lw - 10);
-    this.font("normal", size, C.ink); var vl = this.pdf.splitTextToSize(safeText(value), this.width - lw);
+    var vc = o.valueColor || C.ink;                   // e.g. a greyed "not given"
+    this.font("normal", size, vc); var vl = this.pdf.splitTextToSize(safeText(value), this.width - lw);
     var n = Math.max(ll.length, vl.length);
     this.need(Math.min(n, 3) * lh);
     var top = this.y;
     for (var k = 0; k < n; k++) {
       if (top + k * lh > this.bottom()) { this.breakPage(); top = this.y - k * lh; }
       if (ll[k]) { this.font("normal", 9, C.mute); this.pdf.text(ll[k], M.left, top + k * lh); }
-      if (vl[k]) { this.font("normal", size, C.ink); this.pdf.text(vl[k], M.left + lw, top + k * lh); }
+      if (vl[k]) { this.font("normal", size, vc); this.pdf.text(vl[k], M.left + lw, top + k * lh); }
     }
     this.y = top + n * lh + 5;
   };
+  // The height kv() gives this row (0 when it draws nothing), measured the same way, so a caller
+  // can keep a block of rows together on a page.
+  Writer.prototype.kvHeight = function (label, value, o) {
+    if (value == null || String(value).trim() === "") return 0;
+    o = o || {};
+    var lw = o.labelWidth || 150, size = 10, lh = size * 1.38;
+    this.font("normal", 9, C.mute); var ll = this.pdf.splitTextToSize(safeText(label), lw - 10);
+    this.font("normal", size, C.ink); var vl = this.pdf.splitTextToSize(safeText(value), this.width - lw);
+    return Math.max(ll.length, vl.length) * lh + 5;
+  };
+  // The room on a page that holds only its "continued" header.
+  Writer.prototype.pageRoom = function () { return this.bottom() - M.top - 24; };
   // Small rounded pill; returns its width. tone: "good" | "warn" | "neutral".
   Writer.prototype.chip = function (text, x, baseline, tone) {
     var bg = tone === "good" ? C.goodBg : tone === "warn" ? C.warnBg : C.panel;

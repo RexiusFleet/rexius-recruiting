@@ -1,6 +1,9 @@
 // Invented sample data for scripts/pdf-samples/render.mjs. Nothing here is a real applicant,
 // employer figure or search result; the shapes match what the tracker builds and stores.
 
+// The applicant's own words; app.js shows them under Work History, where the form asks for them.
+const SKILLS = "Tres años de mantenimiento de jardines: cortadoras, sopladores, desbrozadoras, instalación de riego por goteo y reparación de aspersores. Manejo de remolque pequeño. Primeros auxilios básicos. Bilingüe español e inglés (conversacional).";
+
 export const application = {
   name: "María José Fernández Ortiz",
   subtitle: "Applied March 14, 2026 through the Employment Application-ESP 2025 form · Eugene/Springfield",
@@ -16,14 +19,50 @@ export const application = {
       ["Location", "Eugene/Springfield"], ["Form", "Employment Application-ESP 2025"],
       ["Heard from", "Indeed.com"], ["Referred by", "Luis Fernández (current employee, Eugene yard)"],
       ["Can start", "March 23, 2026"], ["Education", "High school diploma"], ["Worked at Rexius before", "No"], ["Applied before", "Yes"],
-      ["Driver licence class", "Class C"],
-      ["Skills", "Tres años de mantenimiento de jardines: cortadoras, sopladores, desbrozadoras, instalación de riego por goteo y reparación de aspersores. Manejo de remolque pequeño. Primeros auxilios básicos. Bilingüe español e inglés (conversacional)."]
+      ["Driver licence class", "Class C"]
     ] },
-    { title: "Employment history", jobs: [
-      { title: "Landscape maintenance technician", employer: "Willamette Valley Grounds", location: "Eugene, OR", start: "Apr 2023", end: "", reason: "", responsibilities: "Weekly maintenance route of 18 commercial properties: mowing, edging, pruning, seasonal colour changes, irrigation checks and repairs. Trained two new crew members in 2025." },
-      { title: "Crew member", employer: "Cascadia Lawn & Garden", location: "Springfield, OR", start: "May 2021", end: "Mar 2023", reason: "Seasonal layoff; company closed its Springfield branch.", responsibilities: "Residential mowing and cleanup, leaf removal, bark delivery and spreading." },
-      { title: "Warehouse associate", employer: "NW Nursery Supply", location: "Junction City, OR", start: "Jun 2019", end: "Apr 2021", reason: "Wanted outdoor work.", responsibilities: "Order picking, forklift (certified on site), loading customer trucks, inventory counts." }
-    ] },
+    // Work History as app.js builds it for staff: every question of the form's job-history part,
+    // one block per employer; `true` marks a box the applicant left empty.
+    { title: "Work History",
+      hint: "Employers in the order the applicant listed them; the form asks for the current or most recent job first. “Not given” marks a box the applicant left empty.",
+      rows: [["May contact current employer", "Yes"]],
+      jobs: [
+        { n: 1, employer: "Willamette Valley Grounds", fields: [
+          ["Location", "Eugene, OR", false],
+          ["Employer phone", "(541) 555-0190", false],
+          ["Job title", "Landscape maintenance technician", false],
+          ["Role and responsibilities", "Weekly maintenance route of 18 commercial properties: mowing, edging, pruning, seasonal colour changes, irrigation checks and repairs. Trained two new crew members in 2025.", false],
+          ["Start date", "Apr 2023", false],
+          ["End date", "not given", true],
+          ["Supervisor", "Carla Núñez", false],
+          ["Supervisor’s title", "Operations supervisor", false],
+          ["Reason for leaving", "not given", true]
+        ] },
+        { n: 2, employer: "Cascadia Lawn & Garden", fields: [
+          ["Location", "Springfield, OR", false],
+          ["Employer phone", "(541) 555-0133", false],
+          ["Job title", "Crew member", false],
+          ["Role and responsibilities", "Residential mowing and cleanup, leaf removal, bark delivery and spreading.", false],
+          ["Start date", "May 2021", false],
+          ["End date", "Mar 2023", false],
+          ["Supervisor", "Tom Beck", false],
+          ["Supervisor’s title", "Owner", false],
+          ["Reason for leaving", "Seasonal layoff; company closed its Springfield branch.", false]
+        ] },
+        { n: 3, employer: "NW Nursery Supply", fields: [
+          ["Location", "Junction City, OR", false],
+          ["Employer phone", "not given", true],
+          ["Job title", "Warehouse associate", false],
+          ["Role and responsibilities", "Order picking, forklift (certified on site), loading customer trucks, inventory counts.", false],
+          ["Start date", "Jun 2019", false],
+          ["End date", "Apr 2021", false],
+          ["Supervisor", "not given", true],
+          ["Supervisor’s title", "not given", true],
+          ["Reason for leaving", "Wanted outdoor work.", false]
+        ] }
+      ],
+      items: [{ q: "Relevant skills and experience", a: SKILLS }],
+      empty: "No employers were listed on this application." },
     // Phase 9b: what app.js adds when a summary has translated the applicant's Spanish answers.
     { title: "English translation (by Claude)", items: [
       { q: "Relevant skills or experience", a: "Three years of garden maintenance: mowers, blowers, string trimmers, drip irrigation installation and sprinkler repair. Can handle a small trailer. Basic first aid. Bilingual Spanish and English (conversational).\nOriginal: Tres años de mantenimiento de jardines: cortadoras, sopladores, desbrozadoras, instalación de riego por goteo y reparación de aspersores. Manejo de remolque pequeño. Primeros auxilios básicos. Bilingüe español e inglés (conversacional)." },
