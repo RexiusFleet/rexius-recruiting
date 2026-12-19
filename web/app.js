@@ -1402,16 +1402,21 @@
         cb.addEventListener("change", function () { if (cb.checked) picked[a.id] = true; else delete picked[a.id]; tr.classList.toggle("picked", cb.checked); updateBulk(visible); });
         tdC.appendChild(cb); tr.appendChild(tdC);
       }
+      // The name has a line to itself and gives way with "…" when long; under it the markers,
+      // then the email, which gives way first, so a long name or email never hides a marker.
       var tdN = el("td", "name");
-      tdN.appendChild(document.createTextNode(a.name));
-      if (a.dups && a.dups.length) { var dup = el("span", "dup", "×" + (a.dups.length + 1)); dup.title = "Applied " + (a.dups.length + 1) + " times (same email or phone)"; tdN.appendChild(dup); }
-      if (a.lead) { var star = el("span", "lead", "★"); star.title = "Good lead" + (a.lead.reason ? ": " + a.lead.reason : "") + (a.lead.revisitOn ? " (revisit " + fmtDay(a.lead.revisitOn) + ")" : ""); star.setAttribute("aria-label", "Good lead"); tdN.appendChild(star); }
-      else if (a.leadDups && a.leadDups.length) { var past = el("span", "lead past", "★ earlier lead"); past.title = "An earlier application from this person is flagged as a good lead"; tdN.appendChild(past); }
-      if (followDue(a)) { var fu = el("span", "follow", "Follow up"); fu.title = followText(a.followUp); fu.setAttribute("aria-label", followText(a.followUp)); tdN.appendChild(fu); }
-      if (interviewSoon(a)) { var iv = el("span", "interview", "Interview " + interviewShort(a.interview.at)); iv.title = interviewText(a.interview); iv.setAttribute("aria-label", interviewText(a.interview)); tdN.appendChild(iv); }
-      if (noAnswerTries(a)) { var na = el("span", "tries", noAnswerTries(a) + (noAnswerTries(a) === 1 ? " try" : " tries")); na.title = noAnswerText(a); na.setAttribute("aria-label", noAnswerText(a)); tdN.appendChild(na); }
-      if (SHOW_WAIT_BADGE && overdue(a) != null) { var w = el("span", "wait", daysInStage(a) + " d"); w.title = "Needs attention: " + waitText(a); w.setAttribute("aria-label", "Needs attention, " + waitText(a)); tdN.appendChild(w); }
-      tdN.appendChild(el("small", null, a.contactPurged ? "contact details removed" : (a.email || a.phone || "")));
+      var nm = el("span", "nm", a.name); nm.title = a.name; tdN.appendChild(nm);
+      var sub = el("div", "sub");
+      if (a.dups && a.dups.length) { var dup = el("span", "dup", "×" + (a.dups.length + 1)); dup.title = "Applied " + (a.dups.length + 1) + " times (same email or phone)"; sub.appendChild(dup); }
+      if (a.lead) { var star = el("span", "lead", "★"); star.title = "Good lead" + (a.lead.reason ? ": " + a.lead.reason : "") + (a.lead.revisitOn ? " (revisit " + fmtDay(a.lead.revisitOn) + ")" : ""); star.setAttribute("aria-label", "Good lead"); sub.appendChild(star); }
+      else if (a.leadDups && a.leadDups.length) { var past = el("span", "lead past", "★ earlier lead"); past.title = "An earlier application from this person is flagged as a good lead"; sub.appendChild(past); }
+      if (followDue(a)) { var fu = el("span", "follow", "Follow up"); fu.title = followText(a.followUp); fu.setAttribute("aria-label", followText(a.followUp)); sub.appendChild(fu); }
+      if (interviewSoon(a)) { var iv = el("span", "interview", "Interview " + interviewShort(a.interview.at)); iv.title = interviewText(a.interview); iv.setAttribute("aria-label", interviewText(a.interview)); sub.appendChild(iv); }
+      if (noAnswerTries(a)) { var na = el("span", "tries", noAnswerTries(a) + (noAnswerTries(a) === 1 ? " try" : " tries")); na.title = noAnswerText(a); na.setAttribute("aria-label", noAnswerText(a)); sub.appendChild(na); }
+      if (SHOW_WAIT_BADGE && overdue(a) != null) { var w = el("span", "wait", daysInStage(a) + " d"); w.title = "Needs attention: " + waitText(a); w.setAttribute("aria-label", "Needs attention, " + waitText(a)); sub.appendChild(w); }
+      var reach = a.contactPurged ? "contact details removed" : (a.email || a.phone || "");
+      var sm = el("small", null, reach); if (reach) sm.title = reach; sub.appendChild(sm);
+      tdN.appendChild(sub);
       tr.appendChild(tdN);
       var tdD = el("td", "date", fmtDate(a.when)); tdD.title = fmtDateTime(a.when); tr.appendChild(tdD);
       tr.appendChild(el("td", "col-loc", a.location || "—"));

@@ -2266,6 +2266,31 @@ Checked on the local stack on 2026-12-04: the buttons and J/K stepped through fi
 applications in order with the ends disabled, J in the note box did nothing, a search that
 left the open application out hid the arrows, and the head fits a phone screen.
 
+## What the markers under the name changed
+
+`web/` only (2026-12-12, branch `claude/applications-name-badges`); nothing to apply or deploy.
+
+In the Applications list a long name pushed the markers that follow it (×2 for applied more
+than once, the good-lead star or "★ earlier lead", **Follow up**, **Interview …**, "2 tries")
+past the edge of the Applicant column, where they were cut off and could not be seen.
+
+- **Now** the name has a line to itself and ends in "…" when it is too long for the column
+  (the full name shows on hover and in the drawer). Under it come the markers, then the email
+  (or phone, or "contact details removed").
+- **The email gives way first.** It ends in "…" when space runs out (the full address shows on
+  hover); with many markers it moves to a line of its own. The markers are never cut off.
+- **Every row the same way.** The markers sit under the name whether the name is short or long,
+  so they line up at the left of the column instead of moving with the length of each name.
+- On narrower screens and phones the name wraps over lines as before; the markers and the email
+  follow under it.
+- The README sections above and below that put these markers "by the name" or "beside the name"
+  (Needs attention, follow-up dates, Called, no answer, interview dates) describe them as they
+  were built; they now sit under it.
+
+Checked on 2026-12-12 on a copy of `web/` that talks to the local stack, with two test
+applications given long names, a long email and every marker: before, the markers were cut off;
+after, all of them showed at full width, at 800 px and at phone width, with no console errors.
+
 ## What Select all and Clear all for stages created
 
 `web/` only (2026-12-09, branch `claude/applications-stage-select-all`); nothing to apply or

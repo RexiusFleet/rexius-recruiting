@@ -160,6 +160,13 @@ tbody tr.selected td:first-child { box-shadow: inset 4px 0 0 var(--accent); }
 tbody tr.picked { background: var(--select); }
 td.name { font-weight: 700; white-space: nowrap; max-width: 240px; overflow: hidden; text-overflow: ellipsis; }
 td.name small { display: block; font-weight: 400; color: var(--mute); font-size: var(--fs-xs); }
+/* Applications list: the name on a line of its own ("…" when long), and under it the markers
+   (×2, the good-lead star, Follow up, Interview, tries) before the email, which gives way first.
+   The markers never shrink; with many of them the email moves to a line of its own. */
+#rows td.name .nm { display: block; overflow: hidden; text-overflow: ellipsis; }
+#rows td.name .sub { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; margin-top: 1px; }
+#rows td.name .sub > span { flex: none; margin-left: 0; white-space: nowrap; }
+#rows td.name .sub small { flex: 1 1 0; min-width: 7em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 td.date { white-space: nowrap; color: var(--mute); }
 td.pos { max-width: 260px; }
 .tag { display: inline-block; padding: 1px 6px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); font-size: var(--fs-xs); color: var(--mute); margin-left: 6px; vertical-align: 1px; }
