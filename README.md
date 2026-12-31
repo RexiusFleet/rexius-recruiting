@@ -40,7 +40,7 @@ published to GitHub Pages at https://rexiusfleet.github.io/rexius-recruiting/ (s
 | `package.json` | The runner's `pg` dependency, `@supabase/supabase-js` for the backfill, and the npm scripts. The frontend has no build step | 2+ |
 | `web/file-viewer.js` | The in-app viewer for resumes, portfolios, scans and the application PDF (PDFs and images shown in the tracker, with Download). See "What the file viewer created" | later |
 | `web/pdf-kit.js`, `web/assets/fonts/` | The shared page frame, type and page-break rules for every PDF the tracker builds (application hand-off, market check, national check), and the four Public Sans weights it embeds (SIL Open Font License, `OFL.txt` beside them). See "What the PDF restyle created" | 9a+ |
-| `scripts/pdf-samples/` | `npm run pdf:samples` renders the three PDFs from invented data into the gitignored `out/` folder, so a layout change can be checked without signing in | 9a+ |
+| `scripts/pdf-samples/` | `npm run pdf:samples` renders the three PDFs from invented data into the gitignored `out/` folder, so a layout change can be checked without signing in; `npm run pdf:test` tests how text is cleaned for the PDF font (`safeText`) | 9a+ |
 | `web/` | The frontend: `index.html`, `styles.css`, `app.js` (sign-in, Applications, drawer, the Add application form for paper applications), `positions.js`, `documents.js`, `reports.js`, `summary.js` (applicant summaries and translation in the drawer), `users.js` (admin Users page), `config.js` (project URL and publishable key only). No build step | 6, 7, 9b |
 | `.claude/launch.json` | Lets the Claude desktop app start `npx serve web` on port 3000 for the in-app browser | 6 |
 | `.github/workflows/pages.yml` | Publishes `web/` to GitHub Pages on every push to `main`, writing `config.js` from two repository variables on the way (step 13) | 8 |
@@ -2270,6 +2270,46 @@ and not added yet stays with that application, as before.
 Checked on the local stack on 2026-12-04: the buttons and J/K stepped through five
 applications in order with the ends disabled, J in the note box did nothing, a search that
 left the open application out hid the arrows, and the head fits a phone screen.
+
+## What the cleaner text in the application PDF changed
+
+`web/` only (2026-12-30, branch `claude/applications-pdf-clean-text`); nothing to apply or
+deploy.
+
+**What was wrong.** A reference in an application PDF read "Phone: …??Email: …" on one line. The
+PDF's font (Public Sans) has no glyph for a tab, and `safeText` in `web/pdf-kit.js` prints "?"
+for whatever the font cannot draw. Applicants paste answers from Word and from email signatures,
+so tabs are common. A read-only count on 2026-12-30 (character codes only, no answer read out):
+8 of 182 applications held such a character, in the employers' responsibilities and the
+references answer. There were 87 tabs (81 of them straight after a bullet at the start of a line, which is
+what a list pasted from Word leaves, and two gaps of two tabs between two columns), six round
+bullets (●) and one run of zero-width spaces. Each printed as a "?".
+
+**What the PDF does now**, before it filters what the font cannot draw:
+
+- Every kind of line end is a line break (Windows and old Mac line ends as before, and now the
+  line and paragraph separators and the vertical tab Word uses for a soft return).
+- A tab is never drawn. A gap of two or more tabs, which is two columns side by side, becomes a
+  line break, so the phone and the email each get a line. One tab, after a bullet or between two
+  words, becomes one space. Tabs at either end of a line go.
+- Characters that take no room (zero-width spaces and joiners, soft hyphens, direction marks) go.
+  Odd spaces become a space.
+- Bullets the font lacks (round, square, diamond, arrow, and the private-use ones Word's bullet
+  fonts leave behind) become "•"; odd hyphens and the minus sign become "-"; primes become
+  straight quotes.
+- Emoji and other scripts still print as "?", now one for each character instead of two for an
+  emoji.
+
+Only the PDF changes. The stored answer is untouched, the CSV export gives it as stored, and the
+drawer shows it as stored (a tab shows there as a gap, which a browser can draw). `web/pdf-kit.js`
+is shared, so the market and national check reports clean their text the same way; their text
+comes from Claude, where a tab is unlikely.
+
+`npm run pdf:test` (new, and run by `.github/workflows/tests.yml`) holds these rules, with
+invented examples. The sample application of `npm run pdf:samples` has a pasted reference with
+two tabs and a bulleted list with a tab after each bullet; both were looked at in the rendered
+PDF, and the same function was run in a browser on a local-only copy of the site. Not seen on a
+real application in a signed-in session.
 
 ## What keeping the forms' questions current created
 

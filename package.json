@@ -27,6 +27,7 @@
     "purge:unmatched": "node scripts/purge-unmatched.mjs",
     "csp:check": "node scripts/csp/check.mjs",
     "pdf:samples": "node scripts/pdf-samples/render.mjs",
+    "pdf:test": "node --test scripts/pdf-samples/text.test.mjs",
     "jotform:spanish-form": "node scripts/jotform/clone-spanish-form.mjs"
   },
   "devDependencies": {
