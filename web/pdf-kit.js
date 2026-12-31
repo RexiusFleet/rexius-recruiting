@@ -42,11 +42,35 @@
   var assets = null;                                  // promise of { logo, fonts: [{style, b64}] }
 
   // ---------- text helpers ----------
+  // Text as the PDF can draw it. Public Sans covers Latin, including the accented letters in
+  // Spanish answers; a character it has no glyph for prints as "?". Applicants paste answers from
+  // Word and from email signatures, so tabs and odd bullets are common, and each used to come out
+  // as a "?" ("Phone: 541-555-0100??Email: ..." was two tabs between two columns). Before the
+  // filter, then:
+  //   * every kind of line end becomes "\n";
+  //   * a tab is never drawn: a gap of two or more tabs (two columns side by side) becomes a line
+  //     break, one tab (after a bullet, between two words) becomes a space, and tabs at either
+  //     end of a line go;
+  //   * characters that take no room go, odd spaces become a space, and the bullets, hyphens and
+  //     primes the font lacks become the ones it has.
+  // Emoji and other scripts still become "?", one for each. The same filter keeps the Helvetica
+  // fallback (WinAnsi only) safe.
+  var LINE_ENDS = /\r\n?|[\u000B\u000C\u0085\u2028\u2029]/g;
+  var NO_WIDTH = /[\u00AD\u200B-\u200F\u202A-\u202E\u2060\uFE00-\uFE0F\uFEFF]/g;
+  var ODD_SPACES = /[\u2000-\u200A\u202F\u205F\u3000]/g;
+  // Round, square, diamond and arrow bullets, and the private-use ones Word's bullet fonts leave.
+  var BULLETS = /[\u2023\u2043\u2219\u25A0\u25A1\u25AA\u25AB\u25B8\u25BA\u25C6\u25C7\u25CB\u25CF\u25E6\u27A2\u27A4\uF0A7\uF0B7\uF0D8]/g;
+  function withoutTabs(line) {
+    if (line.indexOf("\t") < 0) return line;
+    return line.replace(/^[ \t]+|[ \t]+$/g, "")
+      .replace(/ *\t[ \t]*/g, function (gap) { return gap.split("\t").length > 2 ? "\n" : " "; });
+  }
   function safeText(s) {
-    // Public Sans covers Latin, including the accented letters in Spanish answers; emoji and
-    // other scripts would come out as boxes, so they become "?". The same filter keeps the
-    // Helvetica fallback (WinAnsi only) safe.
-    return String(s == null ? "" : s).replace(/\r\n?/g, "\n").replace(/[^\n\x20-\x7E\xA0-ɏ–—‘’“”•…]/g, "?");
+    return String(s == null ? "" : s).replace(LINE_ENDS, "\n").replace(NO_WIDTH, "").replace(ODD_SPACES, " ")
+      .split("\n").map(withoutTabs).join("\n")
+      .replace(BULLETS, "\u2022").replace(/[\u2010\u2011\u2212]/g, "-").replace(/\u2012/g, "\u2013").replace(/\u2015/g, "\u2014")
+      .replace(/\u2032/g, "'").replace(/\u2033/g, "\"")
+      .replace(/[^\n\x20-\x7E\xA0-\u024F\u2013\u2014\u2018\u2019\u201C\u201D\u2022\u2026]/gu, "?");
   }
   function stripHtml(s) {
     return String(s == null ? "" : s).replace(/<!--[\s\S]*?-->/g, " ").replace(/<[^>]*>/g, " ")

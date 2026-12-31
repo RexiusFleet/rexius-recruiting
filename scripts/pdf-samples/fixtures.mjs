@@ -42,7 +42,7 @@ export const application = {
           ["Location", "Springfield, OR", false],
           ["Employer phone", "(541) 555-0133", false],
           ["Job title", "Crew member", false],
-          ["Role and responsibilities", "Residential mowing and cleanup, leaf removal, bark delivery and spreading.", false],
+          ["Role and responsibilities", "\u2022\tResidential mowing and cleanup\n\u2022\tLeaf removal\n\u25CF\tBark delivery and spreading", false],
           ["Start date", "May 2021", false],
           ["End date", "Mar 2023", false],
           ["Supervisor", "Tom Beck", false],
@@ -63,11 +63,14 @@ export const application = {
       ],
       // After the skills answer: the questions the English form asks around the employers since
       // December 2026, under the form's own wording (long questions, to show how they wrap).
+      // The last answer and the second employer's responsibilities are pasted text as applicants
+      // send it: two tabs between two columns, and a tab after each bullet (web/pdf-kit.js
+      // safeText turns those into a line break and a space instead of printing "?").
       items: [
         { q: "Relevant skills and experience", a: SKILLS },
         { q: "Have you volunteered, played sports, been part of a school or community club, or any other activities? If so, please list 2-3 of them here:", a: "Volunteer at the Springfield food pantry on Saturdays; coach for an under-12 soccer team; member of a community garden group." },
         { q: "Please list any references associated with activities listed above along with relevant contact information.", a: "Pantry coordinator, R. Delgado, (541) 555-0177. League coordinator, T. Abara, (541) 555-0163." },
-        { q: "If you have any other Professional References not listed above, please list them here with any relevant contact information:", a: "Former crew lead at Cascade Yard Works, J. Whitfield, (541) 555-0118." }
+        { q: "If you have any other Professional References not listed above, please list them here with any relevant contact information:", a: "J. Whitfield:\nPhone: (541) 555-0118\t\tEmail: j.whitfield@example.com\nFormer crew lead at Cascade Yard Works" }
       ],
       empty: "No employers were listed on this application." },
     // Phase 9b: what app.js adds when a summary has translated the applicant's Spanish answers.
