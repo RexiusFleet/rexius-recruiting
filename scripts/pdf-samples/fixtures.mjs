@@ -61,7 +61,14 @@ export const application = {
           ["Reason for leaving", "Wanted outdoor work.", false]
         ] }
       ],
-      items: [{ q: "Relevant skills and experience", a: SKILLS }],
+      // After the skills answer: the questions the English form asks around the employers since
+      // December 2026, under the form's own wording (long questions, to show how they wrap).
+      items: [
+        { q: "Relevant skills and experience", a: SKILLS },
+        { q: "Have you volunteered, played sports, been part of a school or community club, or any other activities? If so, please list 2-3 of them here:", a: "Volunteer at the Springfield food pantry on Saturdays; coach for an under-12 soccer team; member of a community garden group." },
+        { q: "Please list any references associated with activities listed above along with relevant contact information.", a: "Pantry coordinator, R. Delgado, (541) 555-0177. League coordinator, T. Abara, (541) 555-0163." },
+        { q: "If you have any other Professional References not listed above, please list them here with any relevant contact information:", a: "Former crew lead at Cascade Yard Works, J. Whitfield, (541) 555-0118." }
+      ],
       empty: "No employers were listed on this application." },
     // Phase 9b: what app.js adds when a summary has translated the applicant's Spanish answers.
     { title: "English translation (by Claude)", items: [

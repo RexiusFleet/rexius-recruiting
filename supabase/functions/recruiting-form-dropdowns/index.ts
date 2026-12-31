@@ -1,8 +1,10 @@
 // Rexius Recruiter: the live position dropdowns of the Jotform application forms, for the
 // Positions page's drift check ("dropdown still lists a closed role", "open role not on the form").
 //
-// The tracker keeps each form's questions in recruiting.forms.questions, but that copy is written
-// when a form is added (or by a migration) and nothing refreshes it. After HR edited a dropdown in
+// The tracker keeps each form's questions in recruiting.forms.questions, but a dropdown's options
+// in that copy are written when a form is added (or by a migration) and nothing refreshes them
+// (the hourly Jotform check keeps wording and order current since 2026-12-30, not options: a
+// submission does not carry them). After HR edited a dropdown in
 // Jotform the drift check kept comparing against the old list: on 2026-11-09 the English form's
 // Eugene/Springfield dropdown had 6 roles in Jotform and 11 in the stored copy, and the Spanish
 // 2026 form, which has its own dropdowns, was not checked at all. This function reads the

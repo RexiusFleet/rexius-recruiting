@@ -128,8 +128,9 @@
   // The dropdowns come live from Jotform through the Edge Function recruiting-form-dropdowns, for
   // every active form with a position dropdown per location (the English and Spanish 2026 forms;
   // CAS has a free-text position). The copy in recruiting.forms.questions is only the fallback
-  // when Jotform cannot be reached: it is written when a form is added and nothing refreshes it,
-  // so it goes stale as soon as HR edits a dropdown in Jotform.
+  // when Jotform cannot be reached: the hourly Jotform check keeps its wording and order current
+  // (since 2026-12-30) but not a dropdown's options, which a submission does not carry, so those
+  // go stale as soon as HR edits a dropdown in Jotform.
   var LIVE_MAX_AGE_MS = 60 * 1000;
   var live = { data: null, error: null, loading: null };
   async function refreshDropdowns(force) {
