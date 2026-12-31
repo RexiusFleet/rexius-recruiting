@@ -21,6 +21,12 @@
 //                               Trash. For recruiting-jotform-delete. STUB_READONLY=1 answers
 //                               401 instead, the way a read-only key is refused.
 //   GET /uploads/resume.pdf  -> a one-page PDF
+//                               Like the real API, each submission carries the form's whole
+//                               question list beside its answers (name, order, text, type), which
+//                               is what recruiting-jotform-check keeps forms.questions current
+//                               from. STUB_NEW_QUESTION=1 adds question 396, which the stored
+//                               October list does not have (its wording is the live form's; the
+//                               answer is invented), to stand for a question added to the form.
 //   GET /form/<id>/questions -> the form's questions from reference/jotform-forms.json in the
 //                               API's shape (options as "A|B|C"), for recruiting-form-dropdowns.
 //                               STUB_DROP_OPTIONS="Label 1|<formID>:Label 2" leaves those options
@@ -45,6 +51,10 @@ function easternHourAgo(minutes = 60) {
     .formatToParts(new Date(Date.now() - minutes * 60_000)).map((x) => [x.type, x.value]));
   return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}:${p.second}`;
 }
+
+/** A question the English form gained after the October snapshot in reference/ (STUB_NEW_QUESTION). */
+const NEW_QUESTION = { qid: "396", name: "ifYou396", order: "78", type: "control_textarea",
+  text: "If you have any other Professional References not listed above, please list them here with any relevant contact information:" };
 
 const shape = JSON.parse(readFileSync(join(repoRoot, "reference", "submission-shape.json"), "utf8"));
 const allForms = JSON.parse(readFileSync(join(repoRoot, "reference", "jotform-forms.json"), "utf8"));
@@ -90,7 +100,22 @@ function sampleAnswers(base) {
   for (const [qid, answer] of Object.entries(fill)) {
     if (!answers[qid]) answers[qid] = { name: questions[qid]?.name ?? `q${qid}`, text: questions[qid]?.text ?? "", type: questions[qid]?.type ?? "control_textbox", answer };
   }
+  // As the real API does: every question of the form is there, answered or not, with its place.
+  for (const [qid, q] of Object.entries(questions)) {
+    if (!answers[qid]) answers[qid] = { name: q.name ?? `q${qid}`, text: q.text ?? "", type: q.type ?? "control_textbox" };
+    if (q.order != null) answers[qid].order = String(q.order);
+  }
+  if (process.env.STUB_NEW_QUESTION) {
+    answers[NEW_QUESTION.qid] = { name: NEW_QUESTION.name, order: NEW_QUESTION.order, text: NEW_QUESTION.text, type: NEW_QUESTION.type, answer: "Invented Reference, former crew lead at Invented Yard Co, 541-555-0100" };
+  }
   return answers;
+}
+
+/** The same submission with other answers; each question keeps its name, place, wording and type. */
+function withAnswers(answers, changed) {
+  const out = { ...answers };
+  for (const [qid, answer] of Object.entries(changed)) out[qid] = { ...out[qid], answer };
+  return out;
 }
 
 const PDF = Buffer.from(
@@ -129,7 +154,7 @@ const server = createServer((req, res) => {
   if (formSubs) {
     const content = formSubs[1] !== FORM_ID ? [] : [
       { id: MISSED_ID, form_id: FORM_ID, created_at: easternHourAgo(50), status: "ACTIVE",
-        answers: { ...sampleAnswers(base), 9: { name: "fullName", type: "control_fullname", answer: { first: "Test", middle: "", last: "Missed" } }, 22: { name: "email", type: "control_email", answer: "test.missed@example.com" } } },
+        answers: withAnswers(sampleAnswers(base), { 9: { first: "Test", middle: "", last: "Missed" }, 22: "test.missed@example.com" }) },
       { id: SUBMISSION_ID, form_id: FORM_ID, created_at: easternHourAgo(60), status: "ACTIVE", answers: sampleAnswers(base) },
     ].filter((sub) => !deleted.has(sub.id));
     return send(200, JSON.stringify({ responseCode: 200, message: "success", content, resultSet: { offset: 0, limit: 100, count: content.length }, "limit-left": 9990 }));

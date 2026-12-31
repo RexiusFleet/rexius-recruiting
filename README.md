@@ -31,7 +31,7 @@ published to GitHub Pages at https://rexiusfleet.github.io/rexius-recruiting/ (s
 | `supabase/functions/_shared/scan-read.mjs`, `scripts/scan-read/` | What a scan read may send and return (file checks, the prompt, the checks on Claude's answer) and its tests (`npm run scan-read:test`) | scan read |
 | `supabase/functions/recruiting-jotform-delete/` | Edge Function behind "Also delete from Jotform" in the delete window: deletes the submission in Jotform, then the application in the tracker (step 18, "What deleting from Jotform created"). The only code that changes anything in Jotform | delete from Jotform |
 | `supabase/functions/_shared/jotform-delete.mjs`, `scripts/jotform-delete/` | The rules for removing one submission from Jotform (look first, never another form's, what counts as gone) and their tests (`npm run jotform-delete:test`) | delete from Jotform |
-| `scripts/webhook-test/stub-jotform.mjs` | Stand-in for api.jotform.com (made-up submissions and a resume; it also accepts a delete) so the webhook and the Jotform delete can be tested on the local stack with no key and no real data (`npm run webhook:stub`) | 5 |
+| `scripts/webhook-test/stub-jotform.mjs` | Stand-in for api.jotform.com (made-up submissions and a resume, each carrying the form's question list as the real API's do; it also accepts a delete, and `STUB_NEW_QUESTION=1` adds a question the stored list does not know) so the webhook, the hourly check and the Jotform delete can be tested on the local stack with no key and no real data (`npm run webhook:stub`) | 5 |
 | `scripts/backfill/` | One-time import of existing Jotform submissions and their files (`npm run backfill`, `npm run backfill:test`); its own README explains options and rules | 4 |
 | `scripts/db-migrate.mjs` | The migration runner behind `npm run db:migrate`, `npm run db:status` and `npm run db:print` | 2 |
 | `scripts/make-admin.mjs`, `scripts/make-admin.sql` | Give an auth user the admin role (`npm run db:make-admin`, or paste the SQL) | 3 |
@@ -2039,6 +2039,10 @@ was a line in the function logs that nobody reads.
   imported in the last 15 minutes (its files may still be on their way from the webhook). The
   rules are in `supabase/functions/_shared/intake.mjs`, which the webhook now uses for its file
   copy too; `npm run jotform-check:test` covers them.
+- **The forms' questions.** Since 2026-12-30 the same run keeps each active form's question list
+  (`forms.questions`) current from the newest submission it listed, so an answer to a question
+  added to a form later shows under its wording ("What keeping the forms' questions current
+  created").
 - **What it records.** One row per run in `recruiting.jotform_check_runs`: forms checked,
   submissions seen, the applications it imported, files copied, what it could not do (a file
   that would not download, a submission that would not import, a form Jotform would not list)
@@ -2266,6 +2270,110 @@ and not added yet stays with that application, as before.
 Checked on the local stack on 2026-12-04: the buttons and J/K stepped through five
 applications in order with the ends disabled, J in the note box did nothing, a search that
 left the open application out hid the arrows, and the head fits a phone screen.
+
+## What keeping the forms' questions current created
+
+Edge Function `recruiting-jotform-check` and `web/` (2026-12-30, branch
+`claude/applications-question-wording`); no migration. Deploy the function, then merge.
+
+**What was wrong.** The drawer and the application PDF showed an answer under the label
+"Question 396". The tracker takes every question's wording from `recruiting.forms.questions`,
+and that copy was written once, when each form was added (October 2026). Since then Rexius added
+four questions to the English form in Jotform: after the third employer, **396** "If you have any
+other Professional References not listed above, please list them here with any relevant contact
+information:"; above the first employer, **398** "Have you volunteered, played sports, been part
+of a school or community club, or any other activities? If so, please list 2-3 of them here:" and
+**399** "Please list any references associated with activities listed above along with relevant
+contact information."; and a signature, 397, which is never imported. The answers were imported
+(the import keeps any answer it is not told to drop), but the tracker had no wording for them. On
+2026-12-30 seven English applications held an answer to 396, the first from 2026-11-18; none yet
+to 398 or 399. The Spanish 2026 and CAS forms do not have these questions.
+
+**What runs now.** Every submission Jotform's API returns carries the form's whole current
+question list beside the answers (id, name, order, type and wording, for headings and unanswered
+questions too; it is the form as it stands now, even on an old submission). The hourly check
+already lists each active form's newest submissions, so it takes the list from the newest one
+and merges it into `forms.questions`. No extra call to Jotform, no new secret, no schedule of its
+own. The rules are in `supabase/functions/_shared/form-questions.mjs`, covered by
+`npm run jotform-check:test`:
+
+- Only question details are read from the submission. No answer is looked at, kept or logged.
+- A new question is added with its wording, type and place. A question the tracker already has
+  gets its current wording and place, and keeps its stored `type` and `options`: the file copy
+  trusts the stored type of the mapped resume and portfolio questions, and the Positions page
+  falls back on the stored dropdown options (a submission does not carry options, so those are
+  still read live by `recruiting-form-dropdowns`).
+- Nothing is ever dropped. A question that has left the form keeps its wording, so an older
+  answer still shows its question, and is marked `removed: true`. That takes a question id that
+  is missing from the submission altogether, and a list that is plainly the whole form (at least
+  nine in ten of the stored questions are in it); a short or unreadable list changes nothing.
+- No `field_map` changes. A new question is labelled, never mapped: its answer is not sent to
+  Claude and not shown to managers until someone maps it on purpose.
+- A failure here is logged and the import carries on with the list it had.
+- The run's answer and the function log say what changed per form, by question id
+  (`questions_updated`: added, reworded, moved, removed, restored). A run that changes nothing
+  writes nothing.
+
+So a question Rexius adds to a form has its wording in the tracker within the hour, whether or
+not anyone has answered it yet. The retired Spanish 2025 form is not checked and cannot change.
+
+**What staff see.** Only admins and HR see these answers (the drawer's "Full application" and
+the staff copy of the PDF); nothing changes for managers or advertisers.
+
+- In the PDF's **Work History**, after the skills answer: the activities question and its
+  references (398, 399), then the other professional references (396), each under the form's own
+  wording. They are asked beside the employers on the form and are what HR checks references
+  from. Any other new question shows under "Other answers", also under its own wording.
+- In the drawer's "Full application", every answer under the form's wording, in form order.
+- If an answer ever arrives for a question the tracker has no wording for yet (the form changed
+  less than an hour ago), the label reads "Question 396 (the tracker has no wording for this
+  question yet)", so nobody takes the number for a question.
+- A question that has left the form takes no part in working out which questions belong to which
+  employer; an old answer to one shows under "Other answers" with its wording.
+
+**Personal information.** A reference is another person's name and contact details. These three
+answers are stored like the employer's phone and the supervisor's name already are: inside
+`applications.answers`, which only admins and HR can read, in no field map, so never in
+`applications_for_managers` and never in what a summary sends Claude. The six-month retention
+clears the application's own email and phone columns and its files; it does not edit text inside
+`answers`, for these answers as for the employer details before them.
+
+**To put it live**, in this order:
+
+```sh
+npx supabase functions deploy recruiting-jotform-check --no-verify-jwt --project-ref hibjqcgitqtgmkurghlw
+```
+
+The next hourly run (minute 17) brings the lists up to date; then merge the pull request (that
+publishes `web/`). Either order is safe: the new `web/` with an old list shows the "no wording
+yet" label, and the old `web/` with a new list shows the wording under "Other answers". A dry
+run of the merge against the hosted lists on 2026-12-30 (read-only; nothing written) gave what
+the first run will do: English 89 questions to 105 (16 added: 396 to 399 and twelve headings and
+layout items the October copy had left out), 16 reworded, 27 moved, 30 and 31 marked removed;
+CAS 89 to 103 (14 added, all headings and layout items), 14 reworded, 67 moved, 30 and 31 marked
+removed; Spanish 2026 stays at 101, 4 reworded, 70 moved, 30 and 31 marked removed. No stored
+type or option changes. To see the result, in Dashboard → **SQL Editor**:
+
+```sql
+select label, updated_at, (select count(*) from jsonb_object_keys(questions)) as questions,
+       questions -> '396' ->> 'text' as q396
+from recruiting.forms order by id;
+```
+
+**Test it locally** with the Jotform stub: its submissions now carry the form's question list as
+the real API's do, and `STUB_NEW_QUESTION=1 npm run webhook:stub` adds question 396 with an
+invented answer. Run the check as in "What the Jotform check created": the first run answers
+`"questions_updated":[{"form":"260115636145148","added":["396"],…}]` and the drawer shows the
+answer under its wording; the second answers `"questions_updated":[]`. Checked this way on
+2026-12-30, and with the three forms' live lists loaded into the local database: PDFs for an
+English, a CAS and a Spanish 2026 application had their three employer blocks as before, the
+English one with 398, 399 and 396 under their wording in Work History.
+
+**Not done.** The Spanish 2026 form does not ask the three new questions; adding them is a
+change in Jotform (`scripts/jotform/clone-spanish-form.mjs` made that form from the English one),
+and nothing here changes Jotform. The webhook does not refresh the list itself; the hourly check
+is at most an hour behind. `reference/jotform-forms.json` stays the October snapshot the tests
+and the stub use.
 
 ## What the Work History section in the application PDF created
 

@@ -2577,7 +2577,11 @@
       if (type === "control_fileupload" || (Array.isArray(v) && v.every(function (u) { return /^https?:\/\//.test(String(u)); }))) txt = (Array.isArray(v) ? v : [v]).filter(Boolean).map(fileName).join(", ");
       else txt = toText(v);
       if (!txt) return;
-      var label = meta ? (a.language === "es" ? firstLang(meta.text) : meta.text) : (MANUAL_ANSWER_LABELS[q] || "Question " + q);
+      // The form's own wording. recruiting-jotform-check keeps each form's question list current
+      // (since 2026-12-30), so a question added to a form has its wording within the hour; until
+      // then, and for a form that is no longer checked, the number is all there is, and the label
+      // says so rather than looking like a question.
+      var label = meta && meta.text ? (a.language === "es" ? firstLang(meta.text) : meta.text) : (MANUAL_ANSWER_LABELS[q] || "Question " + q + " (the tracker has no wording for this question yet)");
       label = label.replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim();
       out.push({ id: q, q: label.length > 140 ? label.slice(0, 137) + "…" : label, qFull: label, a: txt });
     });
@@ -2609,8 +2613,11 @@
   // the supervisor's name and title (which no field map names) come with it under the form's own
   // labels, as would a question Rexius adds to a block later. The questions just above the first
   // employer that no field map names (may we contact the current employer; on two forms, not yet
-  // had a job) lead the section, and one asked straight after the last employer about those jobs
-  // (the 2025 Spanish form's gaps in employment) closes it. A paper application has the seven
+  // had a job; since December 2026 activities and their references) lead the section, and one
+  // asked straight after the last employer about those jobs or about references (the 2025 Spanish
+  // form's gaps in employment, the English form's other professional references) closes it. None
+  // of these is in a field map, so none reaches the manager view or a summary: references are
+  // other people's names and contact details, for HR and admin only. A paper application has the seven
   // parts it stores per employer. A manager's copy is built from the curated view's seven parts
   // and nothing else.
   // Returns { rows, jobs, items, used }: `used` are the answers shown here, which "Other
@@ -2644,7 +2651,9 @@
     var f = formById[a.formId]; var qs = manual ? {} : ((f && f.questions) || {}); var fm = manual ? MANUAL_FIELD_MAP : ((f && f.field_map) || {});
     var never = {}; (fm.never_import || []).forEach(function (q) { never[String(q)] = true; });
     var keyOf = {}; Object.keys(fm).forEach(function (k) { if (typeof fm[k] === "string") keyOf[fm[k]] = k; });
-    var ids = manual ? MANUAL_KEYS.slice() : Object.keys(qs).sort(function (x, y) { return parseInt(qs[x].order, 10) - parseInt(qs[y].order, 10); });
+    // A question that has left the form keeps its wording but its place is out of date, so it
+    // takes no part in working out the blocks; its answer shows under "Other answers".
+    var ids = manual ? MANUAL_KEYS.slice() : Object.keys(qs).filter(function (q) { return !qs[q].removed; }).sort(function (x, y) { return parseInt(qs[x].order, 10) - parseInt(qs[y].order, 10); });
     var at = {}; ids.forEach(function (q, i) { at[q] = i; });
     var typeOf = function (q) { return qs[q] ? qs[q].type : ""; };
     var answerable = function (q) { return !SKIP_TYPES[typeOf(q)] && !never[q]; };
@@ -2693,21 +2702,27 @@
       if (!answerable(q) || owner[q] != null || (key && key !== "student" && key !== "relevant_skills")) break;
       if (!key) before.unshift(q);
     }
+    // The two short answers become rows above the employers. Anything else asked there (since
+    // December 2026 the English form asks about activities and references for them) shows under
+    // the form's own wording after the skills answer, which it follows on the form.
+    var written = [];
     before.forEach(function (q) {
       var v = text(q), l = label(q);
       out.used[q] = true;
       if (!v) return;
       if (/current employer/i.test(l)) out.rows.push(["May contact current employer", v]);
       else if (/not yet had a job|student/i.test(l)) out.rows.push(["Student or no job yet", v]);
-      else out.items.push({ q: l, a: v });
+      else written.push({ q: l, a: v });
     });
     if (d.student) out.rows.push(["Student or no job yet", d.student]);
     if (d.skills) out.items.push({ q: "Relevant skills and experience", a: d.skills });
-    // Straight after the last employer: a question about those jobs that no field map names.
+    written.forEach(function (it) { out.items.push(it); });
+    // Straight after the last employer: a question about those jobs or about references (the
+    // English form's "other Professional References") that no field map names.
     for (var n = (lastAt == null ? ids.length : lastAt) + 1; n < ids.length && n <= lastAt + 4; n++) {
       var after = ids[n];
       if (SKIP_TYPES[typeOf(after)] === 1 && typeOf(after) !== "control_head" && typeOf(after) !== "control_pagebreak") continue;
-      if (!answerable(after) || keyOf[after] || owner[after] != null || !/employment|employer|job history|work history/i.test(label(after))) break;
+      if (!answerable(after) || keyOf[after] || owner[after] != null || !/employment|employer|job history|work history|reference/i.test(label(after))) break;
       out.used[after] = true;
       if (text(after)) out.items.push({ q: label(after), a: text(after) });
     }

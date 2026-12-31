@@ -16,12 +16,22 @@
 //      copied, and what it could not do. The tracker shows admins and HR a notice from these
 //      rows (web/app.js checkIntake). Runs older than 60 days are deleted.
 //
-// The rules for 2 and 3 are pure functions in ../_shared/intake.mjs (npm run jotform-check:test).
+// Since 2026-12-30 it also keeps each active form's question list (recruiting.forms.questions)
+// current, between steps 1 and 2: the newest submission listed carries the form's whole current
+// question list beside its answers, and what is new, reworded or moved is merged into the stored
+// copy, so an answer to a question Rexius added to a form later shows under its wording and not
+// as "Question 396". Question details only, no extra call to Jotform, nothing ever dropped, no
+// field map touched; a failure here is logged and never stops the import.
+//
+// The rules for 2 and 3 are pure functions in ../_shared/intake.mjs, and the question list's in
+// ../_shared/form-questions.mjs (npm run jotform-check:test).
 //
 // Request:  POST, JSON body {} (or {"days": n} for a longer look back, at most 31), header
 //           x-market-check-secret with the value of MARKET_CHECK_SECRET (the shared secret the
 //           market-check and retention jobs already use). No browser route.
-// Response: 200 {run_id, ok, imported, files_copied, problems}; 401 bad secret; 503 not configured.
+// Response: 200 {run_id, ok, imported, files_copied, problems, questions_updated}; 401 bad secret;
+//           503 not configured. questions_updated lists, per form whose question list changed,
+//           the question ids added, reworded, removed and restored (ids only).
 //
 // Environment (Edge Function secrets, all already set for the other functions):
 //   MARKET_CHECK_SECRET, JOTFORM_API_KEY; optional JOTFORM_API_BASE, JOTFORM_TIMEZONE
@@ -33,6 +43,7 @@
 import { createClient } from "npm:@supabase/supabase-js@2.118.0";
 import { JOTFORM_CLOCK } from "../_shared/clean.mjs";
 import { copySubmissionFiles, planCheck } from "../_shared/intake.mjs";
+import { mergeQuestions, questionsSeen } from "../_shared/form-questions.mjs";
 
 const FUNCTION = "recruiting-jotform-check";
 const WINDOW_DAYS = 7;
@@ -130,6 +141,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
   const imported: { application_id: string; submission_id: string; form: string }[] = [];
   let formsChecked = 0, seen = 0, filesCopied = 0, fileBudget = MAX_FILE_COPIES, limitLeft: number | null = null;
   let error: string | null = null, outOfTime = false;
+  const questionsUpdated: { form: string; added: string[]; reworded: string[]; moved: number; removed: string[]; restored: string[] }[] = [];
 
   try {
     const forms = await db.from("forms").select("id, jotform_form_id, label, language, default_location, questions, field_map, is_active").eq("is_active", true);
@@ -162,6 +174,23 @@ Deno.serve(async (req: Request): Promise<Response> => {
       }
       formsChecked++;
       const ids = [...new Set(submissions.map((s) => String(s.id ?? "")).filter((id) => /^\d+$/.test(id)))];
+
+      // 1b. The form's question list as the newest submission carries it (the form as it stands
+      // now): new questions, new wording, new places. Question details only, never an answer.
+      // Whatever goes wrong here is logged and the check carries on with the list it had.
+      try {
+        const newest = submissions.find((s) => s && typeof s.answers === "object" && s.answers);
+        const merged = mergeQuestions(form.questions, questionsSeen(newest));
+        if (merged.changed) {
+          const up = await db.from("forms").update({ questions: merged.questions }).eq("id", form.id);
+          if (up.error) throw new Error(up.error.message);
+          form.questions = merged.questions;
+          questionsUpdated.push({ form: formId, added: merged.added, reworded: merged.reworded, moved: merged.moved, removed: merged.removed, restored: merged.restored });
+          log(`form ${formId}: question list updated: added [${merged.added.join(",")}], reworded [${merged.reworded.join(",")}], moved ${merged.moved}, removed [${merged.removed.join(",")}], restored [${merged.restored.join(",")}]`);
+        }
+      } catch (err) {
+        warn(`form ${formId}: question list not updated: ${(err as Error).message}`);
+      }
 
       // 2. What the tracker already holds for them.
       const known = new Map<string, { id: string; files_purged_at: string | null; imported_at: string | null }>();
@@ -232,5 +261,5 @@ Deno.serve(async (req: Request): Promise<Response> => {
   await db.from("jotform_check_runs").delete().lt("ran_at", new Date(now.getTime() - KEEP_RUNS_DAYS * 86_400_000).toISOString());
 
   log(`run ${runId}: ${formsChecked} form(s), ${seen} submission(s) seen, ${imported.length} imported, ${filesCopied} file(s) copied, ${problems.length} problem(s)${error ? `, error: ${error}` : ""}`);
-  return json(200, { run_id: runId, ok, imported: imported.length, files_copied: filesCopied, problems: problems.length });
+  return json(200, { run_id: runId, ok, imported: imported.length, files_copied: filesCopied, problems: problems.length, questions_updated: questionsUpdated });
 });
